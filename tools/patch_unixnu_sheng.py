@@ -27,6 +27,7 @@ import apply_fix_watchdog_policy_patches as watchdog_patches
 import apply_fix_storage_group_patches as storage_patches
 import apply_fix_next_boot_patches as next_boot_patches
 import apply_fix_location_patches as location_patches
+import apply_fix_wifi_recovery_patches as wifi_recovery_patches
 import apply_fix_powerlog_after_unlock_patches as powerlog_patches
 import apply_fix_camera_privacy_led_patches as camera_led_patches
 import apply_fix_camera_color_patches as camera_color_patches
@@ -272,6 +273,10 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     # and its Ath12kWifi driver submodule.
     if location_patches.main([str(device_dir)]) != 0:
         raise PatchError("failed to apply fix-location patches")
+
+    # Keep WiFi crash recovery from halting the driver's worker on self-cancel.
+    if wifi_recovery_patches.main([str(device_dir)]) != 0:
+        raise PatchError("failed to apply fix-wifi-recovery patches")
 
     # Check GitHub output format early too.
     report = {

@@ -19,6 +19,7 @@ import apply_fix_lock_state_patches as lock_patches  # noqa: E402
 import apply_fix_storage_group_patches as storage_patches  # noqa: E402
 import apply_fix_next_boot_patches as next_boot_patches  # noqa: E402
 import apply_fix_location_patches as location_patches  # noqa: E402
+import apply_fix_wifi_recovery_patches as wifi_recovery_patches  # noqa: E402
 import apply_fix_powerlog_after_unlock_patches as powerlog_patches  # noqa: E402
 import apply_fix_camera_privacy_led_patches as camera_led_patches  # noqa: E402
 import apply_fix_camera_color_patches as camera_color_patches  # noqa: E402
@@ -110,6 +111,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
         location_patcher = mock.patch.object(location_patches, "main", return_value=0)
         self._location_patch_main = location_patcher.start()
         self.addCleanup(location_patcher.stop)
+        wifi_recovery_patcher = mock.patch.object(wifi_recovery_patches, "main", return_value=0)
+        self._wifi_recovery_patch_main = wifi_recovery_patcher.start()
+        self.addCleanup(wifi_recovery_patcher.stop)
         powerlog_patcher = mock.patch.object(powerlog_patches, "main", return_value=0)
         self._powerlog_patch_main = powerlog_patcher.start()
         self.addCleanup(powerlog_patcher.stop)
@@ -798,6 +802,65 @@ diff --git a/src/nw_mainline.c b/src/nw_mainline.c
                 "already applied",
             )
             self.assertEqual((repo / "src/nw_mainline.c").read_text(), "line1\nline2-patched\n")
+
+    def test_wifi_recovery_patch_wired_and_applies_idempotently(self) -> None:
+        patch_file = ROOT / "patches/fix-wifi-recovery/ath12kwifi-workqueue-recovery.patch"
+        self.assertTrue(patch_file.is_file(), patch_file)
+        text = patch_file.read_text()
+        for marker in (
+            "diff --git a/shim/src/lx_rt.c b/shim/src/lx_rt.c",
+            "workqueue: cancel_work_sync on running work",
+            "workqueue: cancel_delayed_work_sync on running work",
+            "if (is_running(work)) {",
+            "if (is_running(&work->work)) {",
+            "diff --git a/tests/runtime_test.c b/tests/runtime_test.c",
+            "self_cancel_callback",
+            "self_cancel_delayed_callback",
+        ):
+            self.assertIn(marker, text)
+        self.assertIn(Path("shim/src/lx_rt.c"), wifi_recovery_patches.DRIVER_FILES)
+        self.assertIn(Path("tests/runtime_test.c"), wifi_recovery_patches.DRIVER_FILES)
+        self.assertIn(
+            "wifi_recovery_patches.main([str(device_dir)])",
+            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            repo = root / "ath12kwifi"
+            (repo / "shim/src").mkdir(parents=True)
+            (repo / "tests").mkdir(parents=True)
+            (repo / "shim/src/lx_rt.c").write_text("line1\nline2\n")
+            (repo / "tests/runtime_test.c").write_text("test\n")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.com",
+                 "commit", "-qm", "init"],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            mini = root / "mini.patch"
+            mini.write_text(
+                """\
+diff --git a/shim/src/lx_rt.c b/shim/src/lx_rt.c
+--- a/shim/src/lx_rt.c
++++ b/shim/src/lx_rt.c
+@@ -1,2 +1,2 @@
+ line1
+-line2
++line2-patched
+"""
+            )
+            self.assertEqual(
+                wifi_recovery_patches.apply_patch(repo, mini, wifi_recovery_patches.DRIVER_FILES),
+                "applied",
+            )
+            self.assertEqual(
+                wifi_recovery_patches.apply_patch(repo, mini, wifi_recovery_patches.DRIVER_FILES),
+                "already applied",
+            )
+            self.assertEqual((repo / "shim/src/lx_rt.c").read_text(), "line1\nline2-patched\n")
+            with self.assertRaises(wifi_recovery_patches.PatchError):
+                wifi_recovery_patches.apply_patch(repo, mini, (Path("shim/src/missing.c"),))
 
     def test_powerlog_after_unlock_patch_wired_and_applies_idempotently(self) -> None:
         patch_file = ROOT / "patches/fix-powerlog-after-unlock/unixnu-desktop-powerlog-job.patch"
