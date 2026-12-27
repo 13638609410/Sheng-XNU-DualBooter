@@ -637,7 +637,9 @@ int sheng_fpc_identify(sheng_fpc_client *c, uint32_t *matched_fid, uint32_t *mat
         return -1;
     if (ta_status) *ta_status = st;
     if (matched) *matched = sheng_fp_get_le32(buf + 0x30);
-    if (matched_fid) *matched_fid = sheng_fp_get_le32(buf + 0x38);
+    /* BIO_IDENTIFY returns the matched template FID at +0x10 (same slot as
+     * BIO_END_ENROLL); +0x38 is always zero. */
+    if (matched_fid) *matched_fid = sheng_fp_get_le32(buf + 0x10);
     return 0;
 }
 

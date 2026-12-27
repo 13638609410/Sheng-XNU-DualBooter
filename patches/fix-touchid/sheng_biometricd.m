@@ -1363,6 +1363,7 @@ static struct sheng_aks_readout sheng_aks_query(void)
                     BOOL allowed = (ident != nil) &&
                         sheng_selected_blob_allows(selectedBlob, uid, ident.uuid);
                     if (!allowed) {
+                        TLOG("match ignored uid=%u fid=%u identityFound=%d", uid, matched_fid, ident != nil);
                         shouldStop = NO;
                         return;
                     }
@@ -1381,6 +1382,8 @@ static struct sheng_aks_readout sheng_aks_query(void)
                         unlockedNow = (sheng_fpc_arm_bio_unlock(&gFpc) == 0);
                     uint32_t sks = 0;
                     [self performGetSKSLockStateCommand:uid outState:&sks];
+                    TLOG("match ok uid=%u fid=%u unlock=%d armed=%d sks=0x%x",
+                         uid, matched_fid, forUnlock ? 1 : 0, unlockedNow ? 1 : 0, sks);
                     NSDictionary *details = @{
                         @"BKMatchDetailLockoutState": @(sks),
                         @"BKMatchDetailUnlocked": @(unlockedNow),
@@ -1412,6 +1415,8 @@ static struct sheng_aks_readout sheng_aks_query(void)
                         if (self->_currentOp == op) self->_currentOp = nil;
                         [self sendStatusMessage:SHENG_BK_STATUS_FINGER_OFF toClient:client];
                     }
+                    TLOG("match miss uid=%u irc=%d st=%d matched=%u fail=%u locked=%d sks=0x%x",
+                         uid, irc, st, matched, self->_bioFailCount, lockedNow ? 1 : 0, sks);
                     NSDictionary *details = @{
                         @"BKMatchDetailLockoutState": @(sks),
                         @"BKMatchDetailUnlocked": @NO,
