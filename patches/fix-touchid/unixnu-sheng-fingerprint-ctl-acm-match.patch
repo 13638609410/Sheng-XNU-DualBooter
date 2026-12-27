@@ -1,46 +1,19 @@
-diff --git a/package/ShengFingerprint.h b/package/ShengFingerprint.h
---- a/package/ShengFingerprint.h
-+++ b/package/ShengFingerprint.h
-@@ -72,6 +72,27 @@
- #define SHENG_FP_KM_MAX_CMD_BYTES   (64u * 1024u)
- #define SHENG_FP_CTL_REQ_HDR_BYTES  4u
- #define SHENG_FP_CTL_RSP_HDR_BYTES  8u
-+#define SHENG_FP_CTL_ACM_MATCH      6
-+
-+#define SHENG_FP_ACM_MAX_CTX        256u
-+#define SHENG_FP_ACM_CRED_TYPE_BIOMETRY_MATCHED 3u
-+#define SHENG_FP_ACM_BIO_FLAG_TOUCHID 0x04u
-+#define SHENG_FP_ACM_SCOPE_CONTEXT  1u
-+#define SHENG_FP_ACM_PROP_BIO_FLAGS 0x0065u
-+#define SHENG_FP_ACM_PROP_BIO_IDENTITY_UUID 0x012Cu
-+#define SHENG_FP_ACM_PROP_BIO_DB_HASH 0x012Du
-+#define SHENG_FP_ACM_PROP_BIO_CATACOMB_UUID 0x012Eu
-+#define SHENG_FP_ACM_PROP_BIO_USER_ID 0x0131u
-+
-+typedef struct {
-+    uint32_t user_id;
-+    uint32_t acm_scope;
-+    uint32_t acm_context_len;
-+    uint8_t acm_context[SHENG_FP_ACM_MAX_CTX];
-+    uint8_t identity_uuid[16];
-+    uint8_t catacomb_uuid[16];
-+    uint8_t db_hash[32];
-+} ShengFpAcmMatch;
- 
- #define SHENG_FP_TA_TARGET_DB       4u
- #define SHENG_FP_TA_TARGET_TEST     5u
 diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
+index bdfb5be..229ce04 100644
 --- a/package/FingerprintProbe.cpp
 +++ b/package/FingerprintProbe.cpp
-@@ -18,6 +18,7 @@
+@@ -18,6 +18,10 @@
  #include <sys/kern_control_private.h>
  #include <sys/kpi_mbuf.h>
  #include <sys/errno.h>
 +#include <libkern/OSKextLibPrivate.h>
++#if __has_feature(ptrauth_calls)
++#include <ptrauth.h>
++#endif
  #include <string.h>
  #include "AppsSmmuLock.h"
  extern "C" {
-@@ -751,6 +752,182 @@
+@@ -751,6 +755,194 @@ errno_t fpCtlGetOpt(kern_ctl_ref, uint32_t, void *, int opt, void *data, size_t
      return 0;
  }
  
@@ -116,7 +89,7 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +    int rc = static_cast<int>(sheng_fp_call5(gAcmApi.processRawCommand,
 +                                             reinterpret_cast<uintptr_t>(cmd), total,
 +                                             reinterpret_cast<uintptr_t>(outData),
-+                                             ioOutLen ? reinterpret_cast<uintptr_t>(&outLen32) : 0u,
++                                             reinterpret_cast<uintptr_t>(&outLen32),
 +                                             0xFFFFFFFFFFFFFFFFull));
 +    if (ioOutLen) *ioOutLen = outLen32;
 +    IOFree(cmd, total);
@@ -124,10 +97,22 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +}
 +
 +static uint64_t sheng_fp_acm_transport_bits(void) {
++#if __has_feature(ptrauth_calls)
++    // LibCall_ACMContexAddCredentialWithScope authenticates the callback with
++    // blraa x21, x17 where x17 = 0xc82. C function pointers are signed with a
++    // type-derived discriminator, so strip and re-sign with ACM's modifier.
++    void *transport = ptrauth_strip(reinterpret_cast<void *>(&sheng_fp_acm_transport),
++                                    ptrauth_key_function_pointer);
++    transport = ptrauth_sign_unauthenticated(transport, ptrauth_key_function_pointer, 0xc82);
++    uint64_t bits;
++    memcpy(&bits, &transport, sizeof(bits));
++    return bits;
++#else
 +    ShengFpAcmTransport transport = &sheng_fp_acm_transport;
 +    uint64_t bits;
 +    memcpy(&bits, &transport, sizeof(bits));
 +    return bits;
++#endif
 +}
 +
 +static bool sheng_fp_resolve_acm_api(void) {
@@ -223,16 +208,48 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
  errno_t fpCtlSetOpt(kern_ctl_ref, uint32_t, void *unitinfo, int opt, void *data, size_t len) {
      if (opt == SHENG_FP_CTL_RESET) {
          if (!gFp.cmdLock) return ENXIO;
-@@ -782,6 +959,12 @@
-         if (sel != SHENG_FP_TA_SEL_FPC && sel != SHENG_FP_TA_SEL_KM) return EINVAL;
+@@ -783,6 +975,12 @@ errno_t fpCtlSetOpt(kern_ctl_ref, uint32_t, void *unitinfo, int opt, void *data,
          static_cast<FpCtlClient *>(unitinfo)->taSel = sel;
          return 0;
-+    }
+     }
 +    if (opt == SHENG_FP_CTL_ACM_MATCH) {
 +        if (!data || len < sizeof(ShengFpAcmMatch)) return EINVAL;
 +        ShengFpAcmMatch match{};
 +        memcpy(&match, data, sizeof match);
 +        return sheng_fp_acm_add_match(&match) == 0 ? 0 : EIO;
-     }
++    }
      return ENOPROTOOPT;
  }
+ 
+diff --git a/package/ShengFingerprint.h b/package/ShengFingerprint.h
+index 53b2421..c579720 100644
+--- a/package/ShengFingerprint.h
++++ b/package/ShengFingerprint.h
+@@ -72,6 +72,27 @@ enum {
+ #define SHENG_FP_KM_MAX_CMD_BYTES   (64u * 1024u)
+ #define SHENG_FP_CTL_REQ_HDR_BYTES  4u
+ #define SHENG_FP_CTL_RSP_HDR_BYTES  8u
++#define SHENG_FP_CTL_ACM_MATCH      6
++
++#define SHENG_FP_ACM_MAX_CTX        256u
++#define SHENG_FP_ACM_CRED_TYPE_BIOMETRY_MATCHED 3u
++#define SHENG_FP_ACM_BIO_FLAG_TOUCHID 0x04u
++#define SHENG_FP_ACM_SCOPE_CONTEXT  1u
++#define SHENG_FP_ACM_PROP_BIO_FLAGS 0x0065u
++#define SHENG_FP_ACM_PROP_BIO_IDENTITY_UUID 0x012Cu
++#define SHENG_FP_ACM_PROP_BIO_DB_HASH 0x012Du
++#define SHENG_FP_ACM_PROP_BIO_CATACOMB_UUID 0x012Eu
++#define SHENG_FP_ACM_PROP_BIO_USER_ID 0x0131u
++
++typedef struct {
++    uint32_t user_id;
++    uint32_t acm_scope;
++    uint32_t acm_context_len;
++    uint8_t acm_context[SHENG_FP_ACM_MAX_CTX];
++    uint8_t identity_uuid[16];
++    uint8_t catacomb_uuid[16];
++    uint8_t db_hash[32];
++} ShengFpAcmMatch;
+ 
+ #define SHENG_FP_TA_TARGET_DB       4u
+ #define SHENG_FP_TA_TARGET_TEST     5u

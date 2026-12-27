@@ -280,3 +280,8 @@ K90 侧见第 2 节链接。
 - `tools/apply_fix_touchid_patches.py`、`tests/test_automation.py` 接入新补丁并通过 28 项自动化测试；arm64 daemon 与内核 `FingerprintProbe.cpp` 临时编译均通过。
 
 重新编译刷机后，锁屏触摸应能在 `sheng-biometricd` 日志看到 `match acm ... add=1`，且 coreauthd 不再报 `still requesting 3:1`；若 `add=0`，结合 daemon 日志与内核 `[fingerprint] ACM ...` 日志定位失败阶段。
+
+第四次刷入后锁屏按指纹出现画面停住并随后自动重启。反汇编 26C5035r 的 `LibCall_ACMContexAddCredentialWithScope` 确认：
+
+- 该函数通过 `blraa x21, x17`（`x17=0xc82`）调用 transport 回调，要求回调指针以 key A、modifier `0xc82` 签名；此前 C 函数指针被编译器按类型判别码（实际为 `0xd890`）签名，认证失败触发内核崩溃。补丁改为 `ptrauth_strip` 后用 `ptrauth_sign_unauthenticated(..., ptrauth_key_function_pointer, 0xc82)` 重新签名，再传给 `LibCall_ACMContexAddCredentialWithScope`。
+- `LibCall` 的 add 回调给 `outData`/`outLen` 传 0，而 `ProcessRawCommand` 要求 outLen 指针非空（为 0 会直接返回参数错误）；自定义 transport 改为始终传入栈上 `outLen32` 指针，并按需回写 `*ioOutLen`。上述两处已加入补丁与自动化测试断言。

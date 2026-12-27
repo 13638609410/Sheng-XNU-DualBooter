@@ -1256,6 +1256,8 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("kAcmLibCallAddCredentialWithScopeOff", acm_patch)
         self.assertIn("kAcmProcessRawCommandOff", acm_patch)
         self.assertIn("0xFFFFFFFFFFFFFFFFull", acm_patch)
+        self.assertIn("ptrauth_sign_unauthenticated(transport, ptrauth_key_function_pointer, 0xc82)", acm_patch)
+        self.assertIn("reinterpret_cast<uintptr_t>(&outLen32)", acm_patch)
         basetools_patch = (ROOT / "patches/fix-touchid/unixnu-edk2-basetools-serial.patch").read_text()
         self.assertIn("GenFw", basetools_patch)
         self.assertIn("VfrCompile", basetools_patch)
