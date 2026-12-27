@@ -68,6 +68,7 @@ typedef struct {
     uint8_t identity_uuid[16];
     uint8_t catacomb_uuid[16];
     uint8_t db_hash[32];
+    uint8_t keybag_uuid[16];
     uint32_t acm_context_len;
     uint8_t acm_context[SHENG_FPC_ACM_MAX_CTX];
 } sheng_fpc_acm_match;

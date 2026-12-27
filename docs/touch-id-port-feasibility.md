@@ -285,3 +285,8 @@ K90 侧见第 2 节链接。
 
 - 该函数通过 `blraa x21, x17`（`x17=0xc82`）调用 transport 回调，要求回调指针以 key A、modifier `0xc82` 签名；此前 C 函数指针被编译器按类型判别码（实际为 `0xd890`）签名，认证失败触发内核崩溃。补丁改为 `ptrauth_strip` 后用 `ptrauth_sign_unauthenticated(..., ptrauth_key_function_pointer, 0xc82)` 重新签名，再传给 `LibCall_ACMContexAddCredentialWithScope`。
 - `LibCall` 的 add 回调给 `outData`/`outLen` 传 0，而 `ProcessRawCommand` 要求 outLen 指针非空（为 0 会直接返回参数错误）；自定义 transport 改为始终传入栈上 `outLen32` 指针，并按需回写 `*ioOutLen`。上述两处已加入补丁与自动化测试断言。
+
+新镜像上凭据已成功加入（`match acm ... add=1`，内核 `Added kACMCredentialTypeBiometryMatched(3), CS[123]`），但 coreauthd 仍报 `still requesting 3:1 after a retry`。反汇编 `_verifyPolicyBiometrics` / `__findValidCredential` 定位到两处剩余条件：
+
+- ACM 环境变量 6 是可用生物识别类型位掩码（bit0=Touch ID）。无 SEP 驱动时 `_InitCredentialEngine` 将其置 0，`_verifyPolicyBiometrics` 会直接跳过凭据查找并返回未满足的 3:1 需求。内核注入前通过 `_Env_SetVariable(0x10000000000, 6, {1}, 1)`（Touch ID 权限域，满足 `DataValidation_BiometryPresent` 对 change=1 的限制）将 Touch ID 标记为可用。
+- type 3 凭据在 `checkKeybagUUID` 开启时要求属性 `0x64`（keybag/bag UUID，`cred+0x68`）与策略一致。daemon 通过 AppleKeyStore 用户客户端 selector 23 (`aks_get_bag_uuid`) 读取 16 字节 bag UUID，经 `sheng_fpc_acm_match.keybag_uuid` 传入内核，再由 `LibCall_ACMCredentialSetProperty(cred, 0x64, ...)` 写入凭据。

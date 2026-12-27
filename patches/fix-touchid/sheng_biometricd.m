@@ -231,6 +231,25 @@ static struct sheng_aks_readout sheng_aks_query(void)
     return out;
 }
 
+static int sheng_aks_bag_uuid(uint8_t out[16])
+{
+    if (!out) return -1;
+    io_service_t svc = IOServiceGetMatchingService(kIOMainPortDefault, IOServiceMatching("AppleKeyStore"));
+    if (svc == IO_OBJECT_NULL) return -1;
+    io_connect_t conn = IO_OBJECT_NULL;
+    kern_return_t kr = IOServiceOpen(svc, mach_task_self(), 0, &conn);
+    IOObjectRelease(svc);
+    if (kr != KERN_SUCCESS || conn == IO_OBJECT_NULL) return -1;
+    uint64_t in_scalar = 0;
+    uint8_t uuid[16];
+    size_t uuid_len = sizeof(uuid);
+    kr = IOConnectCallMethod(conn, 23u, &in_scalar, 1, NULL, 0, NULL, NULL, uuid, &uuid_len);
+    IOServiceClose(conn);
+    if (kr != KERN_SUCCESS || uuid_len != sizeof(uuid)) return -1;
+    memcpy(out, uuid, sizeof(uuid));
+    return 0;
+}
+
 @interface ShengBiometricServer : BiometricKitXPCServer {
     dispatch_queue_t _hwQueue;
     pthread_mutex_t _alignLock;
@@ -1374,11 +1393,12 @@ static struct sheng_aks_readout sheng_aks_query(void)
                         NSData *dbHash = nil;
                         int uuidRC = [self performGetCatacombUUIDCommand:uid outUUID:&catacombUUID];
                         int hashRC = [self performGetCatacombHashCommand:uid outHash:&dbHash];
+                        sheng_fpc_acm_match acm;
+                        memset(&acm, 0, sizeof(acm));
+                        int bagRC = sheng_aks_bag_uuid(acm.keybag_uuid);
                         if (acmContext.length <= SHENG_FPC_ACM_MAX_CTX &&
-                            uuidRC == 0 && hashRC == 0 &&
+                            uuidRC == 0 && hashRC == 0 && bagRC == 0 &&
                             catacombUUID != nil && dbHash.length == 32) {
-                            sheng_fpc_acm_match acm;
-                            memset(&acm, 0, sizeof(acm));
                             acm.user_id = uid;
                             acm.acm_context_len = (uint32_t)acmContext.length;
                             memcpy(acm.acm_context, acmContext.bytes, acmContext.length);
@@ -1392,8 +1412,8 @@ static struct sheng_aks_readout sheng_aks_query(void)
                                  uid, (unsigned long)acmContext.length, credentialAdded ? 1 : 0,
                                  hashHead[0], hashHead[1], hashHead[2], hashHead[3]);
                         } else {
-                            TLOG("match acm unavailable uid=%u len=%lu uuidRC=%d hashRC=%d hashLen=%lu",
-                                 uid, (unsigned long)acmContext.length, uuidRC, hashRC,
+                            TLOG("match acm unavailable uid=%u len=%lu uuidRC=%d hashRC=%d bagRC=%d hashLen=%lu",
+                                 uid, (unsigned long)acmContext.length, uuidRC, hashRC, bagRC,
                                  (unsigned long)dbHash.length);
                         }
                     }

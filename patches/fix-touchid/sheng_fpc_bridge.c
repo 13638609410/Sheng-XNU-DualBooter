@@ -714,5 +714,6 @@ int sheng_fpc_add_acm_match(sheng_fpc_client *c, const sheng_fpc_acm_match *matc
     memcpy(req.identity_uuid, match->identity_uuid, sizeof(req.identity_uuid));
     memcpy(req.catacomb_uuid, match->catacomb_uuid, sizeof(req.catacomb_uuid));
     memcpy(req.db_hash, match->db_hash, sizeof(req.db_hash));
+    memcpy(req.keybag_uuid, match->keybag_uuid, sizeof(req.keybag_uuid));
     return setsockopt(c->fd, SYSPROTO_CONTROL, SHENG_FP_CTL_ACM_MATCH, &req, sizeof(req)) == 0 ? 0 : -1;
 }
