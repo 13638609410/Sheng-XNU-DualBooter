@@ -1150,6 +1150,7 @@ static struct sheng_aks_readout sheng_aks_query(void)
 
         uint32_t alignNodes = 0;
         uint32_t totalSteps = SHENG_FPC_ENROLL_STEPS;
+        uint32_t lastRemaining = totalSteps;
         BOOL finished = NO;
         while (atomic_load(&_activeSeq) == seq) {
             int touch_rc = sheng_fpc_wait_touch(&gFpc, 500u, &ta_status);
@@ -1194,8 +1195,13 @@ static struct sheng_aks_readout sheng_aks_query(void)
                     finished = YES;
                     break;
                 }
-                BOOL accepted = (st == 0 && remaining <= totalSteps);
+                TLOG("enroll step st=%d remaining=%u last=%u total=%u", st, remaining,
+                     lastRemaining, totalSteps);
+                BOOL advanced = (remaining <= totalSteps) && (remaining < lastRemaining);
+                BOOL accepted = (st >= 0 && remaining <= totalSteps) &&
+                                (st == 6 || advanced || remaining == 0);
                 if (accepted) {
+                    lastRemaining = remaining;
                     if (alignNodes < SHENG_ALIGN_MAX_NODES) alignNodes++;
                     pthread_mutex_lock(&_alignLock);
                     sheng_align_build(_alignBuf, alignNodes, false);
