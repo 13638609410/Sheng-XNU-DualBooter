@@ -290,3 +290,7 @@ K90 侧见第 2 节链接。
 
 - ACM 环境变量 6 是可用生物识别类型位掩码（bit0=Touch ID）。无 SEP 驱动时 `_InitCredentialEngine` 将其置 0，`_verifyPolicyBiometrics` 会直接跳过凭据查找并返回未满足的 3:1 需求。内核注入前通过 `_Env_SetVariable(0x10000000000, 6, {1}, 1)`（Touch ID 权限域，满足 `DataValidation_BiometryPresent` 对 change=1 的限制）将 Touch ID 标记为可用。
 - type 3 凭据在 `checkKeybagUUID` 开启时要求属性 `0x64`（keybag/bag UUID，`cred+0x68`）与策略一致。daemon 通过 AppleKeyStore 用户客户端 selector 23 (`aks_get_bag_uuid`) 读取 16 字节 bag UUID，经 `sheng_fpc_acm_match.keybag_uuid` 传入内核，再由 `LibCall_ACMCredentialSetProperty(cred, 0x64, ...)` 写入凭据。
+
+第五次刷入后 coreauthd 已显示 `ACM requirement ... (satisfied: 1)`、`MechanismTouchId has matched`，但锁屏仍回到密码界面。`loginwindow` 日志显示 `ERROR: TouchID matched, but authentication failed.`，`authorizationhost` 的 PAM 栈中 `pam_localauthentication.so` 已成功，随后 `pam_aks.so` 启动 helper `/System/Library/Frameworks/LocalAuthentication.framework/Support/lastatus`，其日志为 `501:-8`（`MKBGetDeviceLockState` 返回 -8）。`kern.unixnu_aks_diag` 显示原因是 `lastatus` 发出 `selector 35 (aks_get_extended_device_state), in=-501`，而驱动在 macOS 上对 per-user bag handle 统一返回 `kIOReturnNotFound (0xe00002f0)`，导致 MobileKeyBag 映射失败。
+
+修复：在 `applekeystorestate-bio-unlock.patch` 中让 selector 17/35 的 per-user NotFound 检查在 `bio_unlock_active()` 期间放行（Touch ID 匹配后 30 秒 BioUnlocked/BioUnlockToken 窗口内），返回 sls=7 的 extended device state，使 `lastatus` 返回成功、`pam_aks` 放行锁屏授权；窗口结束或锁定后仍恢复原有 NotFound 行为。

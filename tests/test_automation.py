@@ -1261,6 +1261,8 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("SHENG_FP_ACM_PROP_KEYBAG_UUID", acm_patch)
         self.assertIn("kAcmEnvSetVariableOff", acm_patch)
         self.assertIn("0x10000000000ull", acm_patch)
+        bio_unlock_patch = (ROOT / "patches/fix-touchid/applekeystorestate-bio-unlock.patch").read_text()
+        self.assertIn("!bio_unlock_active()", bio_unlock_patch)
         basetools_patch = (ROOT / "patches/fix-touchid/unixnu-edk2-basetools-serial.patch").read_text()
         self.assertIn("GenFw", basetools_patch)
         self.assertIn("VfrCompile", basetools_patch)
