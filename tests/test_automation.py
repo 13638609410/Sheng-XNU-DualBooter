@@ -1230,6 +1230,8 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             "unixnu-build-boot-runtime-touchid.patch",
             "unixnu-sheng-build-fingerprint-app-touchid.patch",
             "unixnu-sheng-fingerprint-probe-mesa.patch",
+            "unixnu-sheng-download-firmware-touchid.patch",
+            "unixnu-sheng-extract-firmware-touchid.patch",
             "unixnu-check-fingerprint-runtime-host-touchid.patch",
             "unixnu-sheng-fingerprint-ctl-bio-unlock.patch",
             "applekeystorestate-bio-unlock.patch",
@@ -1246,6 +1248,12 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("sheng_fingerprint_publish_mesa_node", probe_patch)
         self.assertIn('setName("mesa", gIODTPlane)', probe_patch)
         self.assertIn('setName("mesa");', probe_patch)
+        extract_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-extract-firmware-touchid.patch").read_text()
+        self.assertIn("fingerprint_tas_ready", extract_patch)
+        self.assertIn("NON-HLOS.bin", extract_patch)
+        self.assertIn("keymint.mbn", extract_patch)
+        download_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-download-firmware-touchid.patch").read_text()
+        self.assertIn("fingerprint_tas_ready", download_patch)
         builder_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-build-fingerprint-app-touchid.patch").read_text()
         self.assertIn("sheng-biometricd", builder_patch)
         self.assertIn("'-framework','BiometricSupport'", builder_patch.replace('"', "'"))
@@ -1256,9 +1264,10 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             device = Path(tmp) / "device"
             (device / "scripts/fp").mkdir(parents=True)
             written = touchid_patches.copy_device_files(device, "sheng_biometricd")
-            self.assertEqual(len(written), len(touchid_patches.DEVICE_FILES))
+            self.assertEqual(len(written), len(touchid_patches.DEVICE_FILES) + len(touchid_patches.TOOL_FILES))
             self.assertEqual(touchid_patches.copy_device_files(device, "sheng_biometricd"), [])
             self.assertTrue((device / "scripts/fp/sheng_biometricd.m").is_file())
+            self.assertTrue((device / "scripts/extract-fpcsheng.py").is_file())
             # apply_patch idempotence on a toy repo/patch.
             repo = Path(tmp) / "repo"
             repo.mkdir()

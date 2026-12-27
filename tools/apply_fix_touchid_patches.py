@@ -30,6 +30,10 @@ DEVICE_FILES = (
     "stubs/BiometricSupport.framework/BiometricSupport.tbd",
 )
 
+TOOL_FILES = (
+    ("extract_fpcsheng.py", "extract-fpcsheng.py"),
+)
+
 PATCHES = (
     (
         "device",
@@ -48,6 +52,18 @@ PATCHES = (
         "unixnu-sheng-fingerprint-probe-mesa.patch",
         Path("package/FingerprintProbe.cpp"),
         "sheng_fingerprint_publish_mesa_node",
+    ),
+    (
+        "device",
+        "unixnu-sheng-download-firmware-touchid.patch",
+        Path("scripts/download-sheng-firmware.py"),
+        "fingerprint_tas_ready",
+    ),
+    (
+        "device",
+        "unixnu-sheng-extract-firmware-touchid.patch",
+        Path("scripts/extract-sheng-firmware.py"),
+        "fingerprint_tas_ready",
     ),
     (
         "aks",
@@ -125,6 +141,16 @@ def copy_device_files(device: Path, marker: str) -> list[str]:
         if not destination.is_file() or destination.read_bytes() != data:
             destination.write_bytes(data)
             written.append(rel)
+    for source_name, destination_name in TOOL_FILES:
+        source = ROOT / "tools" / source_name
+        if not source.is_file():
+            raise PatchError(f"missing Touch ID tool source: {source}")
+        destination = device / "scripts" / destination_name
+        data = source.read_bytes()
+        if not destination.is_file() or destination.read_bytes() != data:
+            destination.write_bytes(data)
+            destination.chmod(0o755)
+            written.append(f"scripts/{destination_name}")
     # Guard against a broken partial copy.
     for required in ("sheng_biometricd.m", "sheng_fpc_bridge.c"):
         if not (target_dir / required).is_file():
