@@ -3,8 +3,9 @@
 
 The daemon speaks the BiometricKit XPC protocol using BiometricSupport's
 BiometricKitXPCServer, backed by the existing FPC1020 TA control channel.
-The owner launchd cache redirects the stock com.apple.biometrickitd job to
-the new /private/var/ngpu/fingerprint/sheng-biometricd daemon, and the kernel
+The owner addon ships the daemon as libexec/biometrickitd and the macOS addon
+mount shows it over /usr/libexec, so the stock com.apple.biometrickitd job
+starts it with its original arguments and launch events. The kernel
 fingerprint probe publishes /arm-io/mesa for MobileGestalt.
 """
 from __future__ import annotations
@@ -58,7 +59,7 @@ PATCHES = (
         "unixnu",
         "unixnu-build-boot-runtime-touchid.patch",
         Path("scripts/build-boot-runtime.py"),
-        "fingerprint-launchd-cache",
+        "fingerprint-libexec",
     ),
     (
         "unixnu",
@@ -68,9 +69,9 @@ PATCHES = (
     ),
     (
         "unixnu",
-        "unixnu-macos-addon-xpc.patch",
+        "unixnu-macos-addon-libexec.patch",
         Path("profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-addon-sbin.patch"),
-        "/private/var/ngpu/xpc",
+        "/private/var/ngpu/libexec",
     ),
 )
 

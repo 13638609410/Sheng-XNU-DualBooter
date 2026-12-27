@@ -1233,15 +1233,15 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             "unixnu-check-fingerprint-runtime-host-touchid.patch",
             "unixnu-sheng-fingerprint-ctl-bio-unlock.patch",
             "applekeystorestate-bio-unlock.patch",
-            "unixnu-macos-addon-xpc.patch",
+            "unixnu-macos-addon-libexec.patch",
         ):
             self.assertTrue((ROOT / "patches/fix-touchid" / name).is_file(), name)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn('touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)])', patch_tool)
         boot_patch = (ROOT / "patches/fix-touchid/unixnu-build-boot-runtime-touchid.patch").read_text()
-        self.assertIn("ProgramArguments", boot_patch)
-        self.assertIn("fingerprint-launchd-cache", boot_patch)
-        self.assertIn("/private/var/ngpu/fingerprint/sheng-biometricd", boot_patch)
+        self.assertIn("fingerprint-libexec", boot_patch)
+        self.assertIn("libexec / 'biometrickitd'", boot_patch)
+        self.assertIn("'libexec', libexec", boot_patch)
         probe_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-fingerprint-probe-mesa.patch").read_text()
         self.assertIn("sheng_fingerprint_publish_mesa_node", probe_patch)
         self.assertIn('setName("mesa", gIODTPlane)', probe_patch)
@@ -1249,8 +1249,8 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         builder_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-build-fingerprint-app-touchid.patch").read_text()
         self.assertIn("sheng-biometricd", builder_patch)
         self.assertIn("'-framework','BiometricSupport'", builder_patch.replace('"', "'"))
-        xpc_patch = (ROOT / "patches/fix-touchid/unixnu-macos-addon-xpc.patch").read_text()
-        self.assertIn('/private/var/ngpu/xpc", "/System/Library/xpc"', xpc_patch)
+        libexec_patch = (ROOT / "patches/fix-touchid/unixnu-macos-addon-libexec.patch").read_text()
+        self.assertIn('/private/var/ngpu/libexec", "/usr/libexec"', libexec_patch)
 
         with tempfile.TemporaryDirectory() as tmp:
             device = Path(tmp) / "device"

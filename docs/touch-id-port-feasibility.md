@@ -243,3 +243,27 @@ K90 侧见第 2 节链接。
 2. **MobileGestalt `HasMesa` 仍为 false**：实测 `MobileGestalt_get_hasMesa() = 0`、`MGIOKitHelper copyDeviceTreeStructureNext` 匹配不到节点。原因是我们创建的 `IOService` 只调用了 `setName("mesa", gIODTPlane)`，而 `IORegistryEntryGetName()` 读取的是条目的 global name（未设置时默认类名 `IOService`）；MobileGestalt 设备树遍历用 `IORegistryEntryGetName()` 进行名称匹配。补丁改为同时调用 `node->setName("mesa")`（global name）与 `node->setName("mesa", gIODTPlane)`，并保留 `name` 属性。
 
 对应新增/修改：`patches/fix-touchid/unixnu-macos-addon-xpc.patch`、`unixnu-sheng-fingerprint-probe-mesa.patch`、`tools/apply_fix_touchid_patches.py`、`tests/test_automation.py`。修复后仍需重新运行 `/Users/apple/Desktop/编译双启动镜像.command` 编译并刷入新 boot 验证。
+
+
+## 11. 第二次刷入验证与启动方式修复（2026-12-27）
+
+用户刷入包含上一节修复的新 boot 后复测：`ioreg -p IODeviceTree -l` 中 `/arm-io/mesa` 已存在，`MobileGestalt_get_hasMesa() = True`，但偏好设置「触控 ID 与密码」仍无添加指纹入口，`pgrep -fl biometrickitd` 仍显示 `/usr/libexec/biometrickitd --launchd`。
+
+真机核对结果：
+
+- `/System/Library/xpc/launchd.plist` 已被 owner addon 的 `launchd.plist` 覆盖：其中 `com.apple.biometrickitd` 的 `ProgramArguments` 指向 `/private/var/ngpu/fingerprint/sheng-biometricd`，`/private/var/ngpu/xpc` → `/System/Library/xpc` 的 union 挂载可见，detached 签名 `codesign --verify --strict --detached` 通过。
+- 但 `launchctl print system/com.apple.biometrickitd` 显示 launchd 仍按 `/System/Library/LaunchDaemons/com.apple.biometrickitd.plist` 启动 `/usr/libexec/biometrickitd --launchd`（macOS 27.3 启动流程没有采用缓存中修改后的 `ProgramArguments`）；同时指纹构建最后写入的 `xpc/launchd.plist` 覆盖了 Wi-Fi 的合并缓存（macOS 的 Wi-Fi owner 任务实际由 `/Library/LaunchDaemons/org.unixnu.wifi.supplicant.plist` 加载，不依赖该缓存）。
+- `/var/log/sheng-touchid.log` 没有本次启动的新日志（仅残留早先手动测试的一行），`sheng-biometricd` 未由 launchd 启动。
+
+因此改为不依赖 launchd 缓存，直接通过系统原有路径替换生效：
+
+- `unixnu-build-boot-runtime-touchid.patch` 不再生成/签名 `xpc/launchd.plist` 或覆盖 `ProgramArguments`；改为在指纹 addon 中把 `fingerprint/sheng-biometricd` 复制为 `libexec/biometrickitd` 并加入 addon。
+- 删除 `unixnu-macos-addon-xpc.patch`，新增 `unixnu-macos-addon-libexec.patch`：在 `native_owner_macos_addon_sbin` 的 bind 列表增加 `{"/private/var/ngpu/libexec", "/usr/libexec"}`（只读 union）。系统原 `com.apple.biometrickitd` LaunchDaemon 仍按原路径 `/usr/libexec/biometrickitd --launchd` 启动，但实际执行的已是 addon 中的 `sheng-biometricd`（`main` 忽略 `--launchd` 参数），并保留原 MachServices、LaunchEvents 与启动路径；addon 安装时该可执行文件的 CDHash 自动加入 owner trust cache。
+- `unixnu-check-fingerprint-runtime-host-touchid.patch` 增加 `libexec/biometrickitd` 断言；`tools/apply_fix_touchid_patches.py`、`tests/test_automation.py` 同步更新。
+
+重新编译刷入后的验证要点：
+
+- `pgrep -fl biometrickitd` 仍会显示 `/usr/libexec/biometrickitd --launchd`（原 job 的命令行），但 `codesign -dvvv /usr/libexec/biometrickitd` 应显示 Identifier `org.unixnu.sheng.fp.sheng-biometricd`，且 CDHash 与 `/private/var/ngpu/fingerprint/sheng-biometricd` 一致。
+- `/var/log/sheng-touchid.log` 应出现本次启动的 `[sheng-touchid] listener active on com.apple.biometrickitd` 新日志。
+- `log show --last 5m --predicate 'process == "biometrickitd"'` 或 `subsystem == "org.unixnu.sheng.touchid"` 应出现 `sheng-biometricd starting`、`Mesa Touch ID XPC listener active` 等日志。
+- 打开 系统设置 → 触控 ID 与密码，确认出现添加指纹入口并测试录入。
