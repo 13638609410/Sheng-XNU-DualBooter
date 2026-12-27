@@ -1234,6 +1234,7 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             "unixnu-edk2-basetools-serial.patch",
             "unixnu-sheng-download-firmware-touchid.patch",
             "unixnu-sheng-extract-firmware-touchid.patch",
+            "unixnu-sheng-stage-fingerprint-touchid.patch",
             "unixnu-check-fingerprint-runtime-host-touchid.patch",
             "unixnu-sheng-fingerprint-ctl-bio-unlock.patch",
             "applekeystorestate-bio-unlock.patch",
@@ -1270,8 +1271,13 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         download_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-download-firmware-touchid.patch").read_text()
         self.assertIn("fingerprint_tas_ready", download_patch)
         self.assertIn("DEVICE / 'firmware/fingerprint/manifest.json'", download_patch)
+        self.assertIn(".cache/firmware/sheng/fingerprint", download_patch)
         extract_patch_device = (ROOT / "patches/fix-touchid/unixnu-sheng-extract-firmware-touchid.patch").read_text()
         self.assertIn("DEVICE / 'firmware/fingerprint/manifest.json'", extract_patch_device)
+        self.assertIn(".cache/firmware/sheng/fingerprint", extract_patch_device)
+        stage_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-stage-fingerprint-touchid.patch").read_text()
+        self.assertIn(".cache/firmware/sheng/fingerprint", stage_patch)
+        self.assertIn(".cache/firmware/qcom/sm8550/sheng", stage_patch)
         builder_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-build-fingerprint-app-touchid.patch").read_text()
         self.assertIn("sheng-biometricd", builder_patch)
         self.assertIn("'-framework','BiometricSupport'", builder_patch.replace('"', "'"))
