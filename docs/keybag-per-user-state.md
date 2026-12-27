@@ -64,7 +64,7 @@
 - selector `17` / `35`（device/extended state）：返回该用户的 `ss`、`sls`、`sfa`、`sb`；设备句柄仍返回全局状态；
 - selector `31`（configuration）：per-user 句柄正常返回共享 keybag UUID 与 `gp=0` 配置；
 - selector `139` / `142`（internal state）：返回该用户视角的 `ss/sls/sfa/sb`；
-- selector `8` / `32`（lock device）：per-user 句柄走 `lockUser(uid)`，设备/system 句柄走全局 `lock()`；空口令 selector `9` 按解析后的用户状态判断 `kIOReturnNotPermitted`；
+- selector `8` / `32`（lock device）：只有显式 per-user 句柄（`-uid`）走 `lockUser(uid)`；session/device/system 句柄（包括 `-3`、`-6`）走全局 `lock()`。`loginwindow` 进程以用户 uid 501 运行但仍用 `-3` 句柄，因此锁屏时会锁定全部 entry、`native_aks_query_keybag_state()` 返回 `locked=true`，供 ButtonProbe 锁屏电源键逻辑判断；空口令 selector `9` 按解析后的用户状态判断 `kIOReturnNotPermitted`；
 - selector `9`（unlock）：按解析后的用户验证并只解锁该用户；
 - selector `15`（change secret）：per-user 句柄修改该用户口令（支持当前/pending 旧口令，保留旧/新并行规则）；设备 handle 0 在存在用户后继续保持 `kIOReturnUnsupported`，避免误改共享口令；
 - selector `42`（verify password）：按解析后的用户验证口令并计入该用户失败/backoff。
