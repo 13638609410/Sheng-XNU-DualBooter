@@ -66,6 +66,12 @@ PATCHES = (
         Path("scripts/check-fingerprint-runtime-host.py"),
         "fingerprint/sheng-biometricd",
     ),
+    (
+        "unixnu",
+        "unixnu-macos-addon-xpc.patch",
+        Path("profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-addon-sbin.patch"),
+        "/private/var/ngpu/xpc",
+    ),
 )
 
 

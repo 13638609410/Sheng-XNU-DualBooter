@@ -1233,6 +1233,7 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             "unixnu-check-fingerprint-runtime-host-touchid.patch",
             "unixnu-sheng-fingerprint-ctl-bio-unlock.patch",
             "applekeystorestate-bio-unlock.patch",
+            "unixnu-macos-addon-xpc.patch",
         ):
             self.assertTrue((ROOT / "patches/fix-touchid" / name).is_file(), name)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
@@ -1244,9 +1245,12 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         probe_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-fingerprint-probe-mesa.patch").read_text()
         self.assertIn("sheng_fingerprint_publish_mesa_node", probe_patch)
         self.assertIn('setName("mesa", gIODTPlane)', probe_patch)
+        self.assertIn('setName("mesa");', probe_patch)
         builder_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-build-fingerprint-app-touchid.patch").read_text()
         self.assertIn("sheng-biometricd", builder_patch)
         self.assertIn("'-framework','BiometricSupport'", builder_patch.replace('"', "'"))
+        xpc_patch = (ROOT / "patches/fix-touchid/unixnu-macos-addon-xpc.patch").read_text()
+        self.assertIn('/private/var/ngpu/xpc", "/System/Library/xpc"', xpc_patch)
 
         with tempfile.TemporaryDirectory() as tmp:
             device = Path(tmp) / "device"

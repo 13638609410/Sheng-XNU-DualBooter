@@ -233,3 +233,13 @@ K90 侧见第 2 节链接。
 2. 打开 System Settings → Touch ID & Password，确认出现 Touch ID 入口，尝试录入（需手指多次按压/抬起侧边传感器）、重命名、删除，观察 `log show --predicate 'process == "sheng-biometricd"'` 和 `/var/log/sheng-touchid.log`。
 3. 用 `sheng-fp-cli identify` 交叉验证 Touch ID 录入的模板可被现有 TA/Gatekeeper 身份体系识别；再验证锁屏 Touch ID 解锁（观察 `sysctl kern.unixnu_aks_diag` 的 selector 9/17 返回与 sls=7 是否触发）。
 4. 已知待适配风险：`BiometricKitXPCServer` 在 macOS 27.3 的 `performGetBiometrickitdInfoCommand:` 结构体布局沿用 K90/iOS 推测，若 System Settings 报错需真机日志校正；`BKMatchDetailCredentialSet/ACM` 尚未实现；Keychain 生物 ACL、第三方应用 LAContext 需后续验证。
+
+
+## 10. 首次刷入验证与修复（2026-12-27）
+
+用户首次刷入后反馈偏好设置「触控 ID 与密码」无添加指纹选项。真机排查定位到两个独立问题，均已完成修复：
+
+1. **macOS launchd 缓存 overlay 缺失**：`/arm-io/mesa` 已出现，但 `/System/Library/xpc/launchd.plist` 仍是原文件，`com.apple.biometrickitd` 仍启动 `/usr/libexec/biometrickitd --launchd`。原因是 macOS 构建的 `native_owner_macos_addon_sbin`（`profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-addon-sbin.patch`）只把 `/private/var/ngpu/lib`、`/private/var/ngpu/sbin` union 挂到 `/usr/lib`、`/usr/sbin`，没有挂 `/private/var/ngpu/xpc`。新增补丁 `unixnu-macos-addon-xpc.patch` 把 `{"/private/var/ngpu/xpc", "/System/Library/xpc"}` 加入该列表。
+2. **MobileGestalt `HasMesa` 仍为 false**：实测 `MobileGestalt_get_hasMesa() = 0`、`MGIOKitHelper copyDeviceTreeStructureNext` 匹配不到节点。原因是我们创建的 `IOService` 只调用了 `setName("mesa", gIODTPlane)`，而 `IORegistryEntryGetName()` 读取的是条目的 global name（未设置时默认类名 `IOService`）；MobileGestalt 设备树遍历用 `IORegistryEntryGetName()` 进行名称匹配。补丁改为同时调用 `node->setName("mesa")`（global name）与 `node->setName("mesa", gIODTPlane)`，并保留 `name` 属性。
+
+对应新增/修改：`patches/fix-touchid/unixnu-macos-addon-xpc.patch`、`unixnu-sheng-fingerprint-probe-mesa.patch`、`tools/apply_fix_touchid_patches.py`、`tests/test_automation.py`。修复后仍需重新运行 `/Users/apple/Desktop/编译双启动镜像.command` 编译并刷入新 boot 验证。

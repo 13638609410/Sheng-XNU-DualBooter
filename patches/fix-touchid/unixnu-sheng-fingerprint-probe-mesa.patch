@@ -30,7 +30,7 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
      if (opt == SHENG_FP_CTL_SELECT_TA) {
          if (!unitinfo || !data || len < sizeof(uint32_t)) return EINVAL;
          uint32_t sel = 0;
-@@ -1013,9 +1021,36 @@
+@@ -1013,9 +1021,40 @@
      return sheng_fp_format_status(&gFp.state, out, cap);
  }
  
@@ -45,6 +45,10 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +    }
 +    IOService *node = new IOService;
 +    if (node && node->init()) {
++        // IOKit's device-tree queries (MobileGestalt HasMesa/MGIOKitHelper) match
++        // IORegistryEntryGetName(), which reads the entry's global name, while
++        // the node must also stay reachable as IODeviceTree:/arm-io/mesa.
++        node->setName("mesa");
 +        node->setName("mesa", gIODTPlane);
 +        OSData *name = OSData::withBytes("mesa", 5);
 +        if (name) { node->setProperty("name", name); name->release(); }
