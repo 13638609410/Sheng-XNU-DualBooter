@@ -26,6 +26,7 @@ import apply_fix_audio_hal_split_patches as audio_hal_patches  # noqa: E402
 import apply_fix_orientation_sns_patches as orientation_patches  # noqa: E402
 import apply_fix_display_rotation_patches as display_rotation_patches  # noqa: E402
 import apply_fix_touchid_patches as touchid_patches  # noqa: E402
+import apply_fix_keybag_patches as keybag_patches  # noqa: E402
 import patch_unixnu_sheng as patch  # noqa: E402
 
 # Representative of the latest UniXNU-sheng board.toml layout: the top-level
@@ -115,6 +116,12 @@ class PatchUnixnuShengTests(unittest.TestCase):
         touchid_patcher = mock.patch.object(touchid_patches, "main", return_value=0)
         self._touchid_patch_main = touchid_patcher.start()
         self.addCleanup(touchid_patcher.stop)
+        keybag_patcher = mock.patch.object(keybag_patches, "main", return_value=0)
+        self._keybag_patch_main = keybag_patcher.start()
+        self.addCleanup(keybag_patcher.stop)
+        keybag_device_patcher = mock.patch.object(keybag_patches, "apply_device_patch", return_value="applied")
+        self._keybag_device_patch = keybag_device_patcher.start()
+        self.addCleanup(keybag_device_patcher.stop)
         lock_device_patcher = mock.patch.object(lock_patches, "apply_device_patch", return_value="applied")
         self._lock_device_patch = lock_device_patcher.start()
         self.addCleanup(lock_device_patcher.stop)
@@ -198,6 +205,8 @@ class PatchUnixnuShengTests(unittest.TestCase):
             self._powerlog_patch_main.assert_called_once_with([str((Path(tmp) / "UniXNU").resolve())])
             self._next_boot_patch_main.assert_called_once_with([str(device.resolve())])
             self._location_patch_main.assert_called_once_with([str(device.resolve())])
+            self._keybag_patch_main.assert_called_once_with([str((Path(tmp) / "UniXNU").resolve())])
+            self._keybag_device_patch.assert_called_once_with(device.resolve())
             self._lock_device_patch.assert_called_once_with(device.resolve())
             self._lock_power_patch.assert_called_once_with(device.resolve())
 
@@ -216,6 +225,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
             )
             self._powerlog_patch_main.assert_called_once_with([str(custom.resolve())])
             self._display_rotation_patch_main.assert_called_once_with([str(custom.resolve())])
+            self._keybag_patch_main.assert_called_once_with([str(custom.resolve())])
 
     def test_rejects_missing_or_duplicate_root_layout_line(self) -> None:
         with self.assertRaises(patch.PatchError):
@@ -1330,6 +1340,45 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         # Compile and exercise the pure alignment/policy headers on the host.
         with tempfile.TemporaryDirectory() as tmp2:
             self._run_touchid_header_test(Path(tmp2))
+
+    def test_keybag_patches_wired_and_apply_idempotently(self) -> None:
+        patch_path = ROOT / "patches/fix-keybag/applekeystorestate-per-user-state.patch"
+        self.assertTrue(patch_path.is_file())
+        text = patch_path.read_text()
+        self.assertIn("perUserKeybagEnabled", text)
+        self.assertIn("stateFlagsFor", text)
+        self.assertIn("lockUser", text)
+        self.assertIn("native_aks_encode_state_user", text)
+        self.assertIn("changeUserPasscodeByHandle", text)
+        device_patch = ROOT / "patches/fix-keybag/unixnu-sheng-aks-per-user-enabled.patch"
+        self.assertTrue(device_patch.is_file())
+        self.assertIn("native_aks_per_user_enabled", device_patch.read_text())
+        patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
+        self.assertIn("keybag_patches.main([str(unixnu_dir)])", patch_tool)
+        self.assertIn("keybag_patches.apply_device_patch(device_dir)", patch_tool)
+        self.assertLess(
+            patch_tool.index('touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)])'),
+            patch_tool.index("keybag_patches.main([str(unixnu_dir)])"),
+        )
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "NativeKeyStoreEvents.cpp").write_text("one\ntwo\n")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            mini = Path(tmp) / "mini.patch"
+            mini.write_text(
+                "diff --git a/NativeKeyStoreEvents.cpp b/NativeKeyStoreEvents.cpp\n"
+                "--- a/NativeKeyStoreEvents.cpp\n+++ b/NativeKeyStoreEvents.cpp\n"
+                "@@ -1,2 +1,2 @@\n one\n-two\n+two-patched\n"
+            )
+            self.assertEqual(
+                keybag_patches.apply_patch(repo, mini, (Path("NativeKeyStoreEvents.cpp"),)),
+                "applied",
+            )
+            self.assertEqual(
+                keybag_patches.apply_patch(repo, mini, (Path("NativeKeyStoreEvents.cpp"),)),
+                "already applied",
+            )
 
     def _run_touchid_header_test(self, tmp: Path) -> None:
         csrc = Path(tmp) / "align_policy_test.c"

@@ -34,6 +34,7 @@ import apply_fix_audio_hal_split_patches as audio_hal_patches
 import apply_fix_orientation_sns_patches as orientation_sns_patches
 import apply_fix_display_rotation_patches as display_rotation_patches
 import apply_fix_touchid_patches as touchid_patches
+import apply_fix_keybag_patches as keybag_patches
 
 MIB = 1 << 20
 GIB = 1 << 30
@@ -245,6 +246,14 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     # Apply the sheng Touch ID daemon, launchd-cache redirect and /arm-io/mesa node patches.
     if touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)]) != 0:
         raise PatchError("failed to apply fix-touchid patches")
+
+    # Apply the per-user AppleKeyStoreState state-semantics patch after lock-state and touchid.
+    if keybag_patches.main([str(unixnu_dir)]) != 0:
+        raise PatchError("failed to apply fix-keybag patches")
+    try:
+        keybag_patches.apply_device_patch(device_dir)
+    except (keybag_patches.PatchError, OSError) as exc:
+        raise PatchError(f"failed to apply fix-keybag device patch: {exc}") from exc
 
     # Apply the v1 cross-container APFS volume-group XNU patch to UniXNU.
     if storage_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)]) != 0:
