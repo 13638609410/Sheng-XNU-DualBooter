@@ -82,3 +82,16 @@
 3. 通过 `KeyboardCover.cpp` 现有 HID 输入通道发送合成报告，不需要新设备或用户态助手。
 
 该方案对深度睡眠没有影响，可作为独立的小修复后续再做；实施前应先确认原始 Consumer usage，并补对应的宿主测试。
+
+## 3. 登录界面按电源键不能息屏
+
+- 现象：息屏时按电源键可以点亮到登录界面，但在亮屏的登录界面再按电源键没有任何反应；登录进桌面后短按电源键可以正常息屏。
+- 日志（2026-12-27 17:24）：
+  - 锁屏时 `loginwindow` 输出 `disableHotKeys`，之后按电源键不再进入 `HotKeyManager handleSystemEvent kPowerButtonHotKeyID` / `handlePowerButtonEvent`。
+  - 电源键事件以 `ApplicationManager handleSystemEvent received system power related system event: 1` 到达，落到 `SessionLogoutManager handleLogoutSystemEvent`。
+  - 锁屏状态下该事件被明确忽略：`screenIsLocked, ignoring poweroff system event with power button dialog modifier key (cntrl)` 以及 `touchIDLiveAssertionsExist, ignoring ...`。
+  - 17:24:24 在未锁屏时按电源键可看到 `handlePowerButtonEvent` → `power button sleeps the machine`；17:24:30、31、33 在登录界面按的三次只出现被忽略的 system power 事件。
+- 修复：`patches/fix-lock-state/unixnu-sheng-lock-screen-power-sleep.patch` 修改 `package/ButtonProbe.cpp`：
+  - 仅当 macOS 下 keybag 处于锁定状态（`native_aks_query_keybag_state()` 返回 `locked=true`）且面板未熄灭（`native_legacy_panel_off == 0`）时，吞掉电源键的 Consumer HID 上报；
+  - 在物理电源键释放时直接调用 `IOPMrootDomain::sleepSystem()`，避免依赖被锁屏禁用的 loginwindow 热键，也避免按住不放立即唤醒；
+  - 面板熄灭时保持原 HID 路径，所以息屏按电源键仍能唤醒到登录界面；未锁屏时也保持 loginwindow 原有电源键逻辑和 420 ms 防抖。

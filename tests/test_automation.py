@@ -118,6 +118,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
         lock_device_patcher = mock.patch.object(lock_patches, "apply_device_patch", return_value="applied")
         self._lock_device_patch = lock_device_patcher.start()
         self.addCleanup(lock_device_patcher.stop)
+        lock_power_patcher = mock.patch.object(lock_patches, "apply_device_power_patch", return_value="applied")
+        self._lock_power_patch = lock_power_patcher.start()
+        self.addCleanup(lock_power_patcher.stop)
 
     def test_geometry_and_patch_match_latest_board(self) -> None:
         for gib in (64, 128, 192):
@@ -196,6 +199,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
             self._next_boot_patch_main.assert_called_once_with([str(device.resolve())])
             self._location_patch_main.assert_called_once_with([str(device.resolve())])
             self._lock_device_patch.assert_called_once_with(device.resolve())
+            self._lock_power_patch.assert_called_once_with(device.resolve())
 
     def test_apply_patch_accepts_custom_unixnu_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -291,6 +295,21 @@ class WorkflowAndScriptChecks(unittest.TestCase):
             "uint32_t native_aks_caller_uid(void) { return kauth_getuid(); }",
         ):
             self.assertIn(marker, device_patch_text)
+        power_patch_file = ROOT / "patches/fix-lock-state/unixnu-sheng-lock-screen-power-sleep.patch"
+        self.assertTrue(power_patch_file.is_file())
+        power_patch_text = power_patch_file.read_text()
+        for marker in (
+            "diff --git a/package/ButtonProbe.cpp b/package/ButtonProbe.cpp",
+            "native_aks_query_keybag_state",
+            "native_legacy_panel_off",
+            "root->sleepSystem()",
+            "lockScreenPowerSleep",
+        ):
+            self.assertIn(marker, power_patch_text)
+        self.assertIn(
+            "lock_patches.apply_device_power_patch(device_dir)",
+            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+        )
 
         def init_repo(directory: Path, files: dict[str, str]) -> None:
             directory.mkdir(parents=True, exist_ok=True)

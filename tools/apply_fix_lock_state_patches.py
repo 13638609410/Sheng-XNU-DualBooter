@@ -18,6 +18,10 @@ DEVICE_PATCH = PATCH_DIR / "unixnu-sheng-aks-caller-uid.patch"
 DEVICE_EXPECTED_FILES = (
     Path("package/KeyStoreProbe.cpp"),
 )
+DEVICE_POWER_PATCH = PATCH_DIR / "unixnu-sheng-lock-screen-power-sleep.patch"
+DEVICE_POWER_EXPECTED_FILES = (
+    Path("package/ButtonProbe.cpp"),
+)
 
 
 class PatchError(RuntimeError):
@@ -62,6 +66,11 @@ def apply_device_patch(device: Path, patch: Path = DEVICE_PATCH,
                        expected_files: tuple[Path, ...] = DEVICE_EXPECTED_FILES) -> str:
     """Add the board callback the driver's weak import needs on static arm64e links."""
     return apply_patch(device, patch, expected_files)
+
+
+def apply_device_power_patch(device: Path) -> str:
+    """Let the power key sleep from the locked login screen where loginwindow ignores it."""
+    return apply_patch(device, DEVICE_POWER_PATCH, DEVICE_POWER_EXPECTED_FILES)
 
 
 def main(argv: list[str] | None = None) -> int:

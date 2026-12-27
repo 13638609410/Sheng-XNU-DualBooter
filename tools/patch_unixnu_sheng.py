@@ -210,8 +210,9 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
             raise PatchError("failed to apply fix-lock-state patches")
     try:
         lock_patches.apply_device_patch(device_dir)
+        lock_patches.apply_device_power_patch(device_dir)
     except (lock_patches.PatchError, OSError) as exc:
-        raise PatchError(f"failed to apply fix-lock-state device callback patch: {exc}") from exc
+        raise PatchError(f"failed to apply fix-lock-state device patches: {exc}") from exc
 
     # Apply the battery-fix patch to the UniXNU-sheng package before any writes.
     if battery_patches.main([str(device_dir)]) != 0:
