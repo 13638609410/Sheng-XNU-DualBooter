@@ -7,6 +7,7 @@
  * BiometricKitXPCServer and serves the com.apple.biometrickitd Mach service. */
 #import <Foundation/Foundation.h>
 #import <IOKit/IOKitLib.h>
+#import <objc/runtime.h>
 #include <CommonCrypto/CommonDigest.h>
 #include <dispatch/dispatch.h>
 #include <errno.h>
@@ -1508,6 +1509,11 @@ static struct sheng_aks_readout sheng_aks_query(void)
     (void)mkdir(SHENG_TOUCHID_DIR, 0700);
     (void)mkdir(SHENG_TOUCHID_CATACOMB, 0700);
     _shengCatacomb = [BKCatacomb catacombWithDir:@SHENG_TOUCHID_CATACOMB];
+    if (_shengCatacomb != nil) {
+        Ivar baseCatacomb = class_getInstanceVariable([BiometricKitXPCServer class], "_catacomb");
+        if (baseCatacomb != NULL)
+            object_setIvarWithStrongDefault(self, baseCatacomb, _shengCatacomb);
+    }
     [self loadPersistedConfig];
     _catalogStartupError = [self prepareMesaCatalog];
     if (_catalogStartupError) {
