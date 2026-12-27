@@ -750,7 +750,23 @@ static struct sheng_aks_readout sheng_aks_query(void)
 
 - (int)performGetBioDeviceListCommand:(NSMutableData *)buf
 {
-    if (buf) [buf setLength:0];
+    if (buf == nil) return EINVAL;
+    /* Match BiometricKitXPCServerMesa's built-in sensor record (44 bytes).
+     * BiometricKitXPCServer cacheAccessories uses this list to create the
+     * built-in accessory; an empty list leaves connectedAccessories empty. */
+    struct {
+        uint32_t field0;
+        uint8_t uuid0[16];
+        uint32_t field14;
+        uint8_t uuid18[16];
+        uint32_t field28;
+    } rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.field0 = 1u;
+    rec.field14 = 1u;
+    rec.field28 = 6u;
+    [buf setLength:sizeof(rec)];
+    memcpy(buf.mutableBytes, &rec, sizeof(rec));
     return 0;
 }
 
