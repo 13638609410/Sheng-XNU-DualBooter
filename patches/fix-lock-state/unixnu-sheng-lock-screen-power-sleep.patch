@@ -1,19 +1,20 @@
 diff --git a/package/ButtonProbe.cpp b/package/ButtonProbe.cpp
-index 6acbab0..6d03cd2 100644
+index 6acbab0..dbcea3d 100644
 --- a/package/ButtonProbe.cpp
 +++ b/package/ButtonProbe.cpp
-@@ -21,6 +21,10 @@ extern "C" {
+@@ -21,6 +21,11 @@ extern "C" {
  #include "BootResetCore.h"
  #include "ShengSleep.h"
  }
 +#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
 +extern "C" void native_aks_query_keybag_state(bool *, bool *, uint32_t *, uint32_t *) __attribute__((weak_import));
++extern "C" int native_aks_keybag_locked_fast(void) __attribute__((weak_import));
 +extern volatile uint32_t native_legacy_panel_off __attribute__((weak_import));
 +#endif
  
  extern "C" int armcpu_spi_attach(uint32_t, bool, void (*)(void *), void *, uint32_t *, uint64_t *) __attribute__((weak_import));
  // [0] stage (1 mapped, 2 configured, 3 armed, -9 masked after an interrupt storm, other negatives: the step that failed), [1] interrupts, [2] reports, [3] pressed mask,
-@@ -192,11 +196,19 @@ void buttonsThread(void *, wait_result_t) {
+@@ -192,11 +197,19 @@ void buttonsThread(void *, wait_result_t) {
      // macOS loginwindow ignores a power button press shorter than its 350 ms debounce; hold a brief tap to 420 ms so a short press sleeps.
      uint64_t powerHoldUntil = 0, powerHoldDelta = 0;
      nanoseconds_to_absolutetime(420ull * NSEC_PER_MSEC, &powerHoldDelta);
@@ -33,7 +34,7 @@ index 6acbab0..6d03cd2 100644
          if (__atomic_exchange_n(&gWakeUserActive, 0, __ATOMIC_ACQ_REL)) {
              if (IOPMrootDomain *root = IOService::getPMRootDomain()) root->requestUserActive(root, "sheng power key");
          }
-@@ -207,11 +219,26 @@ void buttonsThread(void *, wait_result_t) {
+@@ -207,11 +220,29 @@ void buttonsThread(void *, wait_result_t) {
              __atomic_store_n(&gSwallowPower, swallow, __ATOMIC_RELEASE);
  #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
              powerHoldUntil = 0;
@@ -44,11 +45,14 @@ index 6acbab0..6d03cd2 100644
 -        const uint64_t nowAbs = mach_absolute_time();
          if (!swallow) {
 +            if (physicalPowerPressed) {
-+                bool locked = false;
-+                if (&native_aks_query_keybag_state) native_aks_query_keybag_state(nullptr, &locked, nullptr, nullptr);
 +                const bool panelOff = &native_legacy_panel_off &&
 +                                      __atomic_load_n(&native_legacy_panel_off, __ATOMIC_ACQUIRE) != 0u;
-+                if (locked && !panelOff) lockScreenPowerSleep = true;
++                if (!panelOff) {
++                    bool locked = false;
++                    if (&native_aks_keybag_locked_fast) locked = native_aks_keybag_locked_fast() != 0;
++                    else if (&native_aks_query_keybag_state) native_aks_query_keybag_state(nullptr, &locked, nullptr, nullptr);
++                    if (locked) lockScreenPowerSleep = true;
++                }
 +            }
 +            if (lockScreenPowerSleep) mask &= ~kReportPower;
 +            if (physicalPowerReleased && lockScreenPowerSleep) {
@@ -61,3 +65,27 @@ index 6acbab0..6d03cd2 100644
              if ((mask & kReportPower) && !(last & kReportPower)) {
                  powerHoldUntil = nowAbs + powerHoldDelta;
              } else if (!(mask & kReportPower) && (last & kReportPower) && powerHoldUntil && nowAbs < powerHoldUntil) {
+diff --git a/package/ShengDisplayStandby.cpp b/package/ShengDisplayStandby.cpp
+index 9da31e8..e822e1a 100644
+--- a/package/ShengDisplayStandby.cpp
++++ b/package/ShengDisplayStandby.cpp
+@@ -1037,11 +1037,15 @@ extern "C" bool sheng_display_standby_wait_awake(void) {
+ }
+ 
+ // Lock-free, side-effect-free hardware MMIO readiness check for display flip/MMIO callers.
+-// Never locks, sleeps, or clears wantOff; stays false during system sleep and across the
+-// async wake window until clocks are restored and hardware audit confirms MDP/AHB/GDSC.
++// Never locks, sleeps, or clears wantOff. With disp-standby=0 the display clocks stay alive
++// during system sleep, so report the hardware as ready and let the last display-sleep swap
++// retire instead of stalling CoreAnimation for its 5 s SwapWait timeout. In standby modes the
++// sleep quiesce clears gMmioReady and arms gStandbyWaitNeeded before gating clocks.
+ extern "C" bool sheng_display_standby_mmio_ready(void) {
+-    if (__builtin_expect(__atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE) != 0u, 0)) return false;
+-    return __atomic_load_n(&gMmioReady, __ATOMIC_ACQUIRE) != 0u;
++    if (__builtin_expect(__atomic_load_n(&gMmioReady, __ATOMIC_ACQUIRE) == 0u, 0)) return false;
++    if (__builtin_expect(__atomic_load_n(&sheng_system_sleeping, __ATOMIC_ACQUIRE) != 0u, 0))
++        return __atomic_load_n(&gStandbyWaitNeeded, __ATOMIC_ACQUIRE) == 0u;
++    return true;
+ }
+ 
+ extern "C" void sheng_display_standby_sleep_quiesce(void) {

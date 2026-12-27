@@ -21,6 +21,7 @@ DEVICE_EXPECTED_FILES = (
 DEVICE_POWER_PATCH = PATCH_DIR / "unixnu-sheng-lock-screen-power-sleep.patch"
 DEVICE_POWER_EXPECTED_FILES = (
     Path("package/ButtonProbe.cpp"),
+    Path("package/ShengDisplayStandby.cpp"),
 )
 
 

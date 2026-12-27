@@ -310,12 +310,17 @@ class WorkflowAndScriptChecks(unittest.TestCase):
         power_patch_text = power_patch_file.read_text()
         for marker in (
             "diff --git a/package/ButtonProbe.cpp b/package/ButtonProbe.cpp",
+            "diff --git a/package/ShengDisplayStandby.cpp b/package/ShengDisplayStandby.cpp",
             "native_aks_query_keybag_state",
+            "native_aks_keybag_locked_fast",
             "native_legacy_panel_off",
             "root->sleepSystem()",
             "lockScreenPowerSleep",
+            "gStandbyWaitNeeded",
+            "sheng_display_standby_mmio_ready",
         ):
             self.assertIn(marker, power_patch_text)
+        self.assertIn(Path("package/ShengDisplayStandby.cpp"), lock_patches.DEVICE_POWER_EXPECTED_FILES)
         self.assertIn(
             "lock_patches.apply_device_power_patch(device_dir)",
             (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
@@ -1052,6 +1057,11 @@ diff --git a/src/QcomCamIsp.c b/src/QcomCamIsp.c
             'setObject("FullFrameRequired",full)',
             '-            publishOneLayer();removeProperty("IOMFBDisableFlip");return;',
             '+            publishOneLayer();return;',
+            '-        if(systemSleepingNow() || !displayMmioReady()) {',
+            '+        if(!displayHardwareReady()) {',
+            '+    bool displayHardwareReady() {',
+            '+        if(systemSleepingNow() && isBlankIntentAuthorized() &&',
+            '+           &sheng_display_standby_mmio_ready && sheng_display_standby_mmio_ready()) {',
         ):
             self.assertIn(marker, text)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), display_rotation_patches.DRIVER_FILES)

@@ -1,8 +1,8 @@
 diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
-index a43cdb4..fb2e18c 100644
+index 73b3c2f..526cf4a 100644
 --- a/NativeLegacyDisplay.cpp
 +++ b/NativeLegacyDisplay.cpp
-@@ -1219,7 +1219,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+@@ -1448,7 +1448,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
      void startDirect() {
          unsigned mode=2;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));
          if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary) {
@@ -11,7 +11,7 @@ index a43cdb4..fb2e18c 100644
          }
          IODeviceMemory *memory=IODeviceMemory::withRange(0xae01000,0x8f000);
          mdpMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
-@@ -1233,7 +1233,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+@@ -1462,7 +1462,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
              if(addedLatch)loop->removeEventSource(latchTimer);
              if(addedFence)loop->removeEventSource(fenceTimer);
              OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
@@ -20,7 +20,7 @@ index a43cdb4..fb2e18c 100644
          }
          mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
          const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
-@@ -1260,7 +1260,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+@@ -1493,7 +1493,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
              loop->removeEventSource(fenceTimer);
              OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
              mdp=nullptr;
@@ -29,7 +29,7 @@ index a43cdb4..fb2e18c 100644
          }
          directPagesCap=pagesCap;
          if(wantMulti) {
-@@ -1284,10 +1284,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+@@ -1517,10 +1517,10 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
              } else {
                  if(lock)IOSimpleLockFree(lock);
                  if(state)IOFree(state,sizeof(MultiLayerState));
@@ -42,7 +42,66 @@ index a43cdb4..fb2e18c 100644
          }
          unsigned sfMode=1;PE_parse_boot_argn("gop-surface-fence",&sfMode,sizeof(sfMode));
          gopSurfaceFence=(sfMode!=0);
-@@ -2540,10 +2540,11 @@ public:
+@@ -2386,7 +2386,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+             return;
+         }
+         if(!latchRequest)return;
+-        if(systemSleepingNow() || !displayMmioReady()) {
++        if(!displayHardwareReady()) {
+             latchSuspended=true;
+             (void)armWakePoll();
+             return;
+@@ -3388,10 +3388,6 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+     }
+     bool displayMmioReady() {
+         if(!isBlankIntentAuthorized())return false;
+-        if(systemSleepingNow()) {
+-            displayAwakeConfirmed=false;
+-            return false;
+-        }
+         {
+             StandbySpinGuard guard(gBlankIntentLock);
+             if(gPhysicalStandbyOff || gStandbyEntryPending || gBlankIntentStandbyOff) {
+@@ -3403,10 +3399,38 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
+             displayAwakeConfirmed=sheng_display_standby_mmio_ready();
+             return displayAwakeConfirmed;
+         }
++        if(systemSleepingNow()) {
++            displayAwakeConfirmed=false;
++            return false;
++        }
+         return !panelPowerOff && !standbyRequested && displayAwakeConfirmed;
+     }
++    // True when the board reports display MMIO/clocks still accessible. With disp-standby=0/1
++    // that stays true through system sleep and logical panel-off bookkeeping, so an already
++    // latched display-sleep swap can still retire without being stalled by the 5 s SwapWait
++    // timeout. Standby modes that actually gate the display report false from the board hook;
++    // outside system sleep the logical standby flags still gate MMIO as before.
++    bool displayHardwareReady() {
++        if(!isBlankIntentAuthorized())return false;
++        if(&sheng_display_standby_mmio_ready) {
++            if(!sheng_display_standby_mmio_ready())return false;
++            if(systemSleepingNow())return true;
++            StandbySpinGuard guard(gBlankIntentLock);
++            if(gPhysicalStandbyOff || gStandbyEntryPending || gBlankIntentStandbyOff)return false;
++            return true;
++        }
++        return displayMmioReady();
++    }
+     enum class WakeStatus : uint8_t { Ready, Deferred, Failed };
+     WakeStatus waitDisplayAwake() {
++        // On boards that keep display MMIO clocks alive through system sleep (disp-standby=0/1),
++        // the final display-sleep swap must be allowed to flip/retire even though the system
++        // WillSleep flag and display power-off flags are already set. Hardware-gating standby
++        // modes report false from the board hook and keep the gated wake path below.
++        if(systemSleepingNow() && isBlankIntentAuthorized() &&
++           &sheng_display_standby_mmio_ready && sheng_display_standby_mmio_ready()) {
++            return WakeStatus::Ready;
++        }
+         if(!&sheng_display_standby_wait_awake) {
+             if(panelPowerOff || systemSleepingNow())return WakeStatus::Failed;
+             if(&sheng_display_standby_mmio_ready && !&sheng_display_standby_notify) {
+@@ -3987,10 +4011,11 @@ public:
      // scaler, which does not exist here (backboardd aborts: "Failed to create IOSurfaceAccelerator"). This display scans out one layer
      // unless a verified multi-layer DPU backend activates (publishMultiLayerProperties).
      void publishOneLayer() {
@@ -57,7 +116,16 @@ index a43cdb4..fb2e18c 100644
  #if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
          removeProperty("CursorPlane");
  #endif
-@@ -3840,10 +3841,16 @@ public:
+@@ -4495,7 +4520,7 @@ public:
+                 __asm__ volatile("dsb sy" ::: "memory");
+                 const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
+                 if(backendActive && ops && ops->blank) {
+-                    if(!displayMmioReady()) {
++                    if(!displayHardwareReady()) {
+                         (void)armWakePoll();
+                         return true;
+                     }
+@@ -5794,10 +5819,16 @@ public:
                 !putNumber(source,"MaxSrcRectWidth",8192) || !putNumber(source,"MaxSrcRectTotal",0) ||
                 !putNumber(source,"IOMFBMaxCompressedSizeInBytes",0))break;
              if(!putNumber(scaling,"RGBLayer_MinScaleFraction",4) || !putNumber(scaling,"RGBLayer_MaxScale",4))break;
