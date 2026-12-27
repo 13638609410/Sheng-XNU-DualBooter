@@ -275,7 +275,7 @@ K90 侧见第 2 节链接。
 
 本次改动：
 
-- 新增 `unixnu-sheng-fingerprint-ctl-acm-match.patch`：在 root-only 指纹控制通道增加 `SHENG_FP_CTL_ACM_MATCH` 请求；内核 `FingerprintProbe.cpp` 通过弱引用调用 `ACMKernContextCreateWithExternalForm`、`ACMKernCredentialCreate`、`LibCall_ACMCredentialSetProperty`、`ACMKernContextAddCredentialWithScope`，设置 `bio_flags=0x04`（Touch ID）、identity UUID、catacomb UUID、数据库 SHA-256 哈希、uid，并以 scope=1 注入凭据。
+- 新增 `unixnu-sheng-fingerprint-ctl-acm-match.patch`：在 root-only 指纹控制通道增加 `SHENG_FP_CTL_ACM_MATCH` 请求；内核 `FingerprintProbe.cpp` 在运行时从 `gLoadedKextSummaries` 定位 `com.apple.driver.AppleCredentialManager` 的 `__TEXT_EXEC` 基址，按 26C5035r 固定偏移解析并校验 `ACMKernContextCreateWithExternalForm`、`ACMKernCredentialCreate`、`LibCall_ACMCredentialSetProperty`、`ACMKernContextAddCredentialWithScope` 等函数入口（避免 XNU 本体链接阶段直接引用预链接 kext 符号），设置 `bio_flags=0x04`（Touch ID）、identity UUID、catacomb UUID、数据库 SHA-256 哈希、uid，并以 scope=1 注入凭据。
 - `sheng_fpc_bridge.[ch]` 新增 `sheng_fpc_add_acm_match()`；`sheng_biometricd.m` 在匹配成功后读取当前身份 UUID、catacomb UUID 和数据库哈希，调用注入接口，并仅在注入成功后返回 `BKMatchDetailCredentialAdded=@YES`，同时记录 `match acm uid=... add=... hash=...` 日志。
 - `tools/apply_fix_touchid_patches.py`、`tests/test_automation.py` 接入新补丁并通过 28 项自动化测试；arm64 daemon 与内核 `FingerprintProbe.cpp` 临时编译均通过。
 

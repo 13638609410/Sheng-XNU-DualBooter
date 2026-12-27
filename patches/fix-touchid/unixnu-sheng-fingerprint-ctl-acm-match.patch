@@ -32,55 +32,134 @@ diff --git a/package/ShengFingerprint.h b/package/ShengFingerprint.h
 diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 --- a/package/FingerprintProbe.cpp
 +++ b/package/FingerprintProbe.cpp
-@@ -36,6 +36,12 @@
- int sheng_devauth_handle_rpmb_request(void) __attribute__((weak_import));
- int sheng_devauth_map_rpmb_region(uint32_t memObj, uint64_t *paOut, uint64_t *lenOut, uint32_t *mapObjOut) __attribute__((weak_import));
- extern volatile uint32_t native_devauth_stats[20] __attribute__((weak_import));
-+void *ACMKernContextCreateWithExternalForm(const void *extForm, size_t extLen) __attribute__((weak_import));
-+int ACMKernContextDelete(void *ctx, bool destroyContext) __attribute__((weak_import));
-+int ACMKernContextAddCredentialWithScope(void *ctx, void *cred, uint32_t scope) __attribute__((weak_import));
-+int ACMKernCredentialCreate(uint32_t credType, void **outCred) __attribute__((weak_import));
-+void ACMKernCredentialDelete(void *cred) __attribute__((weak_import));
-+int LibCall_ACMCredentialSetProperty(void *cred, uint32_t propType, const void *val, size_t valLen) __attribute__((weak_import));
- }
- 
- // [0] stage, [1] powered, [2] resets, [3] irq_level, [4] irq_edges, [5] rail_found, [6] last_error, [7] boot_ms
-@@ -751,6 +757,43 @@
+@@ -18,6 +18,7 @@
+ #include <sys/kern_control_private.h>
+ #include <sys/kpi_mbuf.h>
+ #include <sys/errno.h>
++#include <libkern/OSKextLibPrivate.h>
+ #include <string.h>
+ #include "AppsSmmuLock.h"
+ extern "C" {
+@@ -751,6 +752,127 @@
      return 0;
  }
  
++struct ShengFpAcmApi {
++    uintptr_t contextCreateWithExternalForm;
++    uintptr_t contextDelete;
++    uintptr_t contextAddCredentialWithScope;
++    uintptr_t credentialCreate;
++    uintptr_t credentialDelete;
++    uintptr_t credentialSetProperty;
++};
++
++static ShengFpAcmApi gAcmApi;
++
++// 26C5035r com.apple.driver.AppleCredentialManager __TEXT_EXEC offsets.
++static constexpr uint64_t kAcmContextCreateWithExternalFormOff = 0x7b340;
++static constexpr uint64_t kAcmContextDeleteOff = 0x7b420;
++static constexpr uint64_t kAcmContextAddCredentialWithScopeOff = 0x7b4f4;
++static constexpr uint64_t kAcmCredentialCreateOff = 0x7bc68;
++static constexpr uint64_t kAcmCredentialDeleteOff = 0x7bd20;
++static constexpr uint64_t kAcmCredentialSetPropertyOff = 0x74680;
++
++static uint64_t sheng_fp_call4(uintptr_t fn, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
++    register uint64_t x0 __asm__("x0") = a0;
++    register uint64_t x1 __asm__("x1") = a1;
++    register uint64_t x2 __asm__("x2") = a2;
++    register uint64_t x3 __asm__("x3") = a3;
++    register uintptr_t x16 __asm__("x16") = fn;
++    __asm__ volatile("blr x16"
++                     : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3)
++                     : "r"(x16)
++                     : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12",
++                       "x13", "x14", "x15", "x17", "x30", "memory", "cc");
++    return x0;
++}
++
++static bool sheng_fp_resolve_acm_api(void) {
++    if (gAcmApi.contextCreateWithExternalForm) return true;
++    OSKextLoadedKextSummaryHeader *summaries = gLoadedKextSummaries;
++    if (!summaries) {
++        IOLog("[fingerprint] ACM kext summaries unavailable\n");
++        return false;
++    }
++    uintptr_t textExec = 0;
++    size_t textExecSize = 0;
++    for (uint32_t i = 0; i < summaries->numSummaries; i++) {
++        OSKextLoadedKextSummary *summary = &summaries->summaries[i];
++        if (strncmp(summary->name, "com.apple.driver.AppleCredentialManager", sizeof(summary->name)) == 0) {
++            textExec = (uintptr_t)summary->text_exec_address;
++            textExecSize = (size_t)summary->text_exec_size;
++            break;
++        }
++    }
++    if (!textExec) {
++        IOLog("[fingerprint] AppleCredentialManager kext not found\n");
++        return false;
++    }
++    struct Entry { uintptr_t *slot; uint64_t offset; };
++    ShengFpAcmApi api{};
++    const Entry entries[] = {
++        {&api.contextCreateWithExternalForm, kAcmContextCreateWithExternalFormOff},
++        {&api.contextDelete, kAcmContextDeleteOff},
++        {&api.contextAddCredentialWithScope, kAcmContextAddCredentialWithScopeOff},
++        {&api.credentialCreate, kAcmCredentialCreateOff},
++        {&api.credentialDelete, kAcmCredentialDeleteOff},
++        {&api.credentialSetProperty, kAcmCredentialSetPropertyOff},
++    };
++    for (const Entry &entry : entries) {
++        if (entry.offset >= textExecSize) {
++            IOLog("[fingerprint] ACM symbol offset 0x%llx outside kext\n", entry.offset);
++            return false;
++        }
++        uintptr_t addr = textExec + (uintptr_t)entry.offset;
++        if (*(volatile uint32_t *)addr != 0xd503245fu) {
++            IOLog("[fingerprint] ACM symbol offset 0x%llx failed prologue check at %p\n", entry.offset, (void *)addr);
++            return false;
++        }
++        *entry.slot = addr;
++    }
++    gAcmApi = api;
++    return true;
++}
++
 +static int sheng_fp_acm_add_match(const ShengFpAcmMatch *in) {
 +    if (!in || in->acm_context_len == 0u || in->acm_context_len > sizeof(in->acm_context)) return EINVAL;
-+    if (!&ACMKernContextCreateWithExternalForm || !&ACMKernContextDelete ||
-+        !&ACMKernContextAddCredentialWithScope || !&ACMKernCredentialCreate ||
-+        !&ACMKernCredentialDelete || !&LibCall_ACMCredentialSetProperty) {
-+        return ENOTSUP;
-+    }
-+    void *ctx = ACMKernContextCreateWithExternalForm(in->acm_context, in->acm_context_len);
++    if (!sheng_fp_resolve_acm_api()) return ENOTSUP;
++    void *ctx = (void *)(uintptr_t)sheng_fp_call4(gAcmApi.contextCreateWithExternalForm,
++                                                  (uintptr_t)in->acm_context, in->acm_context_len, 0, 0);
 +    if (!ctx) {
 +        IOLog("[fingerprint] ACM context external form rejected len=%u\n", in->acm_context_len);
 +        return EINVAL;
 +    }
 +    void *cred = nullptr;
-+    int rc = ACMKernCredentialCreate(SHENG_FP_ACM_CRED_TYPE_BIOMETRY_MATCHED, &cred);
++    int rc = (int)sheng_fp_call4(gAcmApi.credentialCreate, SHENG_FP_ACM_CRED_TYPE_BIOMETRY_MATCHED,
++                                 (uintptr_t)&cred, 0, 0);
 +    if (rc != 0 || !cred) {
-+        if (cred) ACMKernCredentialDelete(cred);
-+        ACMKernContextDelete(ctx, false);
++        if (cred) (void)sheng_fp_call4(gAcmApi.credentialDelete, (uintptr_t)cred, 0, 0, 0);
++        (void)sheng_fp_call4(gAcmApi.contextDelete, (uintptr_t)ctx, false, 0, 0);
 +        return rc ? rc : ENOMEM;
 +    }
 +    uint32_t bioFlags = SHENG_FP_ACM_BIO_FLAG_TOUCHID;
 +    uint32_t uid = in->user_id;
-+    if (rc == 0) rc = LibCall_ACMCredentialSetProperty(cred, SHENG_FP_ACM_PROP_BIO_FLAGS, &bioFlags, sizeof(bioFlags));
-+    if (rc == 0) rc = LibCall_ACMCredentialSetProperty(cred, SHENG_FP_ACM_PROP_BIO_IDENTITY_UUID, in->identity_uuid, 16u);
-+    if (rc == 0) rc = LibCall_ACMCredentialSetProperty(cred, SHENG_FP_ACM_PROP_BIO_CATACOMB_UUID, in->catacomb_uuid, 16u);
-+    if (rc == 0) rc = LibCall_ACMCredentialSetProperty(cred, SHENG_FP_ACM_PROP_BIO_DB_HASH, in->db_hash, 32u);
-+    if (rc == 0) rc = LibCall_ACMCredentialSetProperty(cred, SHENG_FP_ACM_PROP_BIO_USER_ID, &uid, sizeof(uid));
++    if (rc == 0) rc = (int)sheng_fp_call4(gAcmApi.credentialSetProperty, (uintptr_t)cred,
++                                         SHENG_FP_ACM_PROP_BIO_FLAGS, (uintptr_t)&bioFlags, sizeof(bioFlags));
++    if (rc == 0) rc = (int)sheng_fp_call4(gAcmApi.credentialSetProperty, (uintptr_t)cred,
++                                         SHENG_FP_ACM_PROP_BIO_IDENTITY_UUID, (uintptr_t)in->identity_uuid, 16u);
++    if (rc == 0) rc = (int)sheng_fp_call4(gAcmApi.credentialSetProperty, (uintptr_t)cred,
++                                         SHENG_FP_ACM_PROP_BIO_CATACOMB_UUID, (uintptr_t)in->catacomb_uuid, 16u);
++    if (rc == 0) rc = (int)sheng_fp_call4(gAcmApi.credentialSetProperty, (uintptr_t)cred,
++                                         SHENG_FP_ACM_PROP_BIO_DB_HASH, (uintptr_t)in->db_hash, 32u);
++    if (rc == 0) rc = (int)sheng_fp_call4(gAcmApi.credentialSetProperty, (uintptr_t)cred,
++                                         SHENG_FP_ACM_PROP_BIO_USER_ID, (uintptr_t)&uid, sizeof(uid));
 +    if (rc == 0) {
 +        uint32_t scope = in->acm_scope ? in->acm_scope : SHENG_FP_ACM_SCOPE_CONTEXT;
-+        rc = ACMKernContextAddCredentialWithScope(ctx, cred, scope);
++        rc = (int)sheng_fp_call4(gAcmApi.contextAddCredentialWithScope, (uintptr_t)ctx,
++                                 (uintptr_t)cred, scope, 0);
 +    }
-+    ACMKernCredentialDelete(cred);
-+    ACMKernContextDelete(ctx, false);
++    (void)sheng_fp_call4(gAcmApi.credentialDelete, (uintptr_t)cred, 0, 0, 0);
++    (void)sheng_fp_call4(gAcmApi.contextDelete, (uintptr_t)ctx, false, 0, 0);
 +    if (rc != 0) IOLog("[fingerprint] ACM biometry credential add failed rc=%d uid=%u len=%u\n",
 +                       rc, uid, in->acm_context_len);
 +    return rc;
@@ -89,7 +168,7 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
  errno_t fpCtlSetOpt(kern_ctl_ref, uint32_t, void *unitinfo, int opt, void *data, size_t len) {
      if (opt == SHENG_FP_CTL_RESET) {
          if (!gFp.cmdLock) return ENXIO;
-@@ -782,6 +825,12 @@
+@@ -782,6 +904,12 @@
          if (sel != SHENG_FP_TA_SEL_FPC && sel != SHENG_FP_TA_SEL_KM) return EINVAL;
          static_cast<FpCtlClient *>(unitinfo)->taSel = sel;
          return 0;
