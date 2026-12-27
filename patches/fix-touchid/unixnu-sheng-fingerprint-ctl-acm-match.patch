@@ -40,7 +40,7 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
  #include <string.h>
  #include "AppsSmmuLock.h"
  extern "C" {
-@@ -751,6 +752,127 @@
+@@ -751,6 +752,182 @@
      return 0;
  }
  
@@ -51,6 +51,7 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +    uintptr_t credentialCreate;
 +    uintptr_t credentialDelete;
 +    uintptr_t credentialSetProperty;
++    uintptr_t processRawCommand;
 +};
 +
 +static ShengFpAcmApi gAcmApi;
@@ -58,10 +59,11 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +// 26C5035r com.apple.driver.AppleCredentialManager __TEXT_EXEC offsets.
 +static constexpr uint64_t kAcmContextCreateWithExternalFormOff = 0x7b340;
 +static constexpr uint64_t kAcmContextDeleteOff = 0x7b420;
-+static constexpr uint64_t kAcmContextAddCredentialWithScopeOff = 0x7b4f4;
 +static constexpr uint64_t kAcmCredentialCreateOff = 0x7bc68;
 +static constexpr uint64_t kAcmCredentialDeleteOff = 0x7bd20;
 +static constexpr uint64_t kAcmCredentialSetPropertyOff = 0x74680;
++static constexpr uint64_t kAcmLibCallAddCredentialWithScopeOff = 0x73110;
++static constexpr uint64_t kAcmProcessRawCommandOff = 0xd280;
 +
 +static uint64_t sheng_fp_call4(uintptr_t fn, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3) {
 +    register uint64_t x0 __asm__("x0") = a0;
@@ -75,6 +77,57 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +                     : "x4", "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12",
 +                       "x13", "x14", "x15", "x17", "x30", "memory", "cc");
 +    return x0;
++}
++
++static uint64_t sheng_fp_call5(uintptr_t fn, uint64_t a0, uint64_t a1, uint64_t a2, uint64_t a3, uint64_t a4) {
++    register uint64_t x0 __asm__("x0") = a0;
++    register uint64_t x1 __asm__("x1") = a1;
++    register uint64_t x2 __asm__("x2") = a2;
++    register uint64_t x3 __asm__("x3") = a3;
++    register uint64_t x4 __asm__("x4") = a4;
++    register uintptr_t x16 __asm__("x16") = fn;
++    __asm__ volatile("blr x16"
++                     : "+r"(x0), "+r"(x1), "+r"(x2), "+r"(x3), "+r"(x4)
++                     : "r"(x16)
++                     : "x5", "x6", "x7", "x8", "x9", "x10", "x11", "x12",
++                       "x13", "x14", "x15", "x17", "x30", "memory", "cc");
++    return x0;
++}
++
++typedef int (*ShengFpAcmTransport)(void *transportCtx, uint8_t opcode, void *reserved,
++                                   const void *inData, size_t inLen, void *outData, size_t *ioOutLen);
++
++static int sheng_fp_acm_transport(void *transportCtx, uint8_t opcode, void *reserved,
++                                  const void *inData, size_t inLen, void *outData, size_t *ioOutLen) {
++    (void)transportCtx;
++    (void)reserved;
++    if (inLen > 4096u) return -3;
++    const size_t total = 8u + inLen;
++    uint8_t *cmd = static_cast<uint8_t *>(IOMalloc(total));
++    if (!cmd) return -5;
++    const uint32_t magic = 0x53435244u;
++    memcpy(cmd, &magic, 4u);
++    cmd[4] = opcode;
++    cmd[5] = 0u;
++    cmd[6] = 0u;
++    cmd[7] = 0x02u;
++    if (inData && inLen > 0u) memcpy(cmd + 8u, inData, inLen);
++    uint32_t outLen32 = ioOutLen ? static_cast<uint32_t>(*ioOutLen) : 0u;
++    int rc = static_cast<int>(sheng_fp_call5(gAcmApi.processRawCommand,
++                                             reinterpret_cast<uintptr_t>(cmd), total,
++                                             reinterpret_cast<uintptr_t>(outData),
++                                             ioOutLen ? reinterpret_cast<uintptr_t>(&outLen32) : 0u,
++                                             0xFFFFFFFFFFFFFFFFull));
++    if (ioOutLen) *ioOutLen = outLen32;
++    IOFree(cmd, total);
++    return rc;
++}
++
++static uint64_t sheng_fp_acm_transport_bits(void) {
++    ShengFpAcmTransport transport = &sheng_fp_acm_transport;
++    uint64_t bits;
++    memcpy(&bits, &transport, sizeof(bits));
++    return bits;
 +}
 +
 +static bool sheng_fp_resolve_acm_api(void) {
@@ -103,10 +156,11 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +    const Entry entries[] = {
 +        {&api.contextCreateWithExternalForm, kAcmContextCreateWithExternalFormOff},
 +        {&api.contextDelete, kAcmContextDeleteOff},
-+        {&api.contextAddCredentialWithScope, kAcmContextAddCredentialWithScopeOff},
++        {&api.contextAddCredentialWithScope, kAcmLibCallAddCredentialWithScopeOff},
 +        {&api.credentialCreate, kAcmCredentialCreateOff},
 +        {&api.credentialDelete, kAcmCredentialDeleteOff},
 +        {&api.credentialSetProperty, kAcmCredentialSetPropertyOff},
++        {&api.processRawCommand, kAcmProcessRawCommandOff},
 +    };
 +    for (const Entry &entry : entries) {
 +        if (entry.offset >= textExecSize) {
@@ -155,8 +209,9 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
 +                                         SHENG_FP_ACM_PROP_BIO_USER_ID, (uintptr_t)&uid, sizeof(uid));
 +    if (rc == 0) {
 +        uint32_t scope = in->acm_scope ? in->acm_scope : SHENG_FP_ACM_SCOPE_CONTEXT;
-+        rc = (int)sheng_fp_call4(gAcmApi.contextAddCredentialWithScope, (uintptr_t)ctx,
-+                                 (uintptr_t)cred, scope, 0);
++        uint32_t dummyTransportCtx = 0;
++        rc = (int)sheng_fp_call5(gAcmApi.contextAddCredentialWithScope, sheng_fp_acm_transport_bits(),
++                                 (uintptr_t)&dummyTransportCtx, (uintptr_t)ctx, (uintptr_t)cred, scope);
 +    }
 +    (void)sheng_fp_call4(gAcmApi.credentialDelete, (uintptr_t)cred, 0, 0, 0);
 +    (void)sheng_fp_call4(gAcmApi.contextDelete, (uintptr_t)ctx, false, 0, 0);
@@ -168,7 +223,7 @@ diff --git a/package/FingerprintProbe.cpp b/package/FingerprintProbe.cpp
  errno_t fpCtlSetOpt(kern_ctl_ref, uint32_t, void *unitinfo, int opt, void *data, size_t len) {
      if (opt == SHENG_FP_CTL_RESET) {
          if (!gFp.cmdLock) return ENXIO;
-@@ -782,6 +904,12 @@
+@@ -782,6 +959,12 @@
          if (sel != SHENG_FP_TA_SEL_FPC && sel != SHENG_FP_TA_SEL_KM) return EINVAL;
          static_cast<FpCtlClient *>(unitinfo)->taSel = sel;
          return 0;
