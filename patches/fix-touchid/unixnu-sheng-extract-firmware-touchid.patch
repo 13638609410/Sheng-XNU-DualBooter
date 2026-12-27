@@ -12,7 +12,7 @@ diff --git a/scripts/extract-sheng-firmware.py b/scripts/extract-sheng-firmware.
  import json
  from pathlib import Path
  import re
-@@ -11,20 +12,49 @@
+@@ -11,20 +12,37 @@
  import time
  
  ROOT = Path(__file__).resolve().parents[1]
@@ -21,30 +21,18 @@ diff --git a/scripts/extract-sheng-firmware.py b/scripts/extract-sheng-firmware.
 +DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or ROOT)
 +directory = DEVICE / '.cache/firmware/sheng'
 +fingerprint_manifest = json.loads((DEVICE / 'firmware/fingerprint/manifest.json').read_text())
-+fingerprint_dir = DEVICE / '.cache/firmware/sheng/fingerprint'
-+legacy_fingerprint_dir = DEVICE / '.cache/firmware/qcom/sm8550/sheng'
++fingerprint_dir = DEVICE / '.cache/firmware/qcom/sm8550/sheng'
 +
 +
-+def fingerprint_dir_ready(directory):
++def fingerprint_tas_ready():
 +    for name, expected in fingerprint_manifest['files'].items():
-+        path = directory / name
++        path = fingerprint_dir / name
 +        if not path.is_file():
 +            return False
 +        data = path.read_bytes()
 +        allowed = [expected['sha256']] + list(expected.get('alt_sha256', []))
 +        if len(data) != expected['bytes'] or hashlib.sha256(data).hexdigest() not in allowed:
 +            return False
-+    return True
-+
-+
-+def fingerprint_tas_ready():
-+    if fingerprint_dir_ready(fingerprint_dir):
-+        return True
-+    if not fingerprint_dir_ready(legacy_fingerprint_dir):
-+        return False
-+    fingerprint_dir.mkdir(parents=True, exist_ok=True)
-+    for name in fingerprint_manifest['files']:
-+        shutil.copy2(legacy_fingerprint_dir / name, fingerprint_dir / name)
 +    return True
 +
 +
@@ -66,7 +54,7 @@ diff --git a/scripts/extract-sheng-firmware.py b/scripts/extract-sheng-firmware.
          print('firmware inputs already extracted; nothing to do')
          raise SystemExit(0)
  states = list(directory.glob('*.tgz.ranges.json'))
-@@ -35,12 +65,16 @@
+@@ -35,12 +53,16 @@
          download.get('md5') != image['md5'] or download.get('sha256') != image['sha256']):
      raise SystemExit('Download must finish its verification against board.toml [firmware.image] first')
  archive = directory / download['url'].rsplit('/', 1)[1]
@@ -83,7 +71,7 @@ diff --git a/scripts/extract-sheng-firmware.py b/scripts/extract-sheng-firmware.
  started = time.monotonic()
  last = started
  total_kept = 0
-@@ -51,14 +85,47 @@
+@@ -51,14 +73,47 @@
              if not member.isfile():
                  continue
              name = Path(member.name).name
@@ -134,7 +122,7 @@ diff --git a/scripts/extract-sheng-firmware.py b/scripts/extract-sheng-firmware.
                  continue
              if member.size > 512 * 1024**2 or total_kept + member.size > 2 * 1024**3:
                  raise SystemExit(f'Unexpectedly large selected input: {member.name}')
-@@ -85,9 +152,32 @@
+@@ -85,9 +140,32 @@
          pass
  if not any(entry['file'].lower().startswith('xbl') for entry in selected):
      raise SystemExit('No XBL input was found; preserve the archive for inspection')

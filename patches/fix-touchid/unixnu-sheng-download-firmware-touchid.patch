@@ -1,7 +1,7 @@
 diff --git a/scripts/download-sheng-firmware.py b/scripts/download-sheng-firmware.py
 --- a/scripts/download-sheng-firmware.py
 +++ b/scripts/download-sheng-firmware.py
-@@ -15,15 +15,45 @@
+@@ -15,15 +15,33 @@
  import tomllib
  
  ROOT = Path(__file__).resolve().parents[1]
@@ -13,30 +13,18 @@ diff --git a/scripts/download-sheng-firmware.py b/scripts/download-sheng-firmwar
  image = tomllib.load(open(BOARD, 'rb'))['firmware']['image']
  URL, MD5 = image['url'], image['md5']
 +fingerprint_manifest = json.loads((DEVICE / 'firmware/fingerprint/manifest.json').read_text())
-+fingerprint_dir = DEVICE / '.cache/firmware/sheng/fingerprint'
-+legacy_fingerprint_dir = DEVICE / '.cache/firmware/qcom/sm8550/sheng'
++fingerprint_dir = DEVICE / '.cache/firmware/qcom/sm8550/sheng'
 +
 +
-+def fingerprint_dir_ready(directory):
++def fingerprint_tas_ready():
 +    for name, expected in fingerprint_manifest['files'].items():
-+        path = directory / name
++        path = fingerprint_dir / name
 +        if not path.is_file():
 +            return False
 +        data = path.read_bytes()
 +        allowed = [expected['sha256']] + list(expected.get('alt_sha256', []))
 +        if len(data) != expected['bytes'] or hashlib.sha256(data).hexdigest() not in allowed:
 +            return False
-+    return True
-+
-+
-+def fingerprint_tas_ready():
-+    if fingerprint_dir_ready(fingerprint_dir):
-+        return True
-+    if not fingerprint_dir_ready(legacy_fingerprint_dir):
-+        return False
-+    fingerprint_dir.mkdir(parents=True, exist_ok=True)
-+    for name in fingerprint_manifest['files']:
-+        shutil.copy2(legacy_fingerprint_dir / name, fingerprint_dir / name)
 +    return True
 +
 +
@@ -50,7 +38,7 @@ diff --git a/scripts/download-sheng-firmware.py b/scripts/download-sheng-firmwar
          print(f'firmware inputs already extracted from {URL.rsplit("/", 1)[1]}')
          raise SystemExit(0)
  parser = argparse.ArgumentParser(description=__doc__)
-@@ -49,7 +79,11 @@
+@@ -49,7 +67,11 @@
      previous = json.loads(state_path.read_text())
      if any(previous.get(key) != state[key] for key in ('url', 'bytes', 'etag', 'chunk_bytes')):
          raise SystemExit('Resume metadata differs; preserve it for inspection before restarting')

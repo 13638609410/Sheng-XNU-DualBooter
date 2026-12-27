@@ -72,12 +72,6 @@ PATCHES = (
         "fingerprint_tas_ready",
     ),
     (
-        "device",
-        "unixnu-sheng-stage-fingerprint-touchid.patch",
-        Path("scripts/stage-fingerprint-firmware.py"),
-        "default_source = root / '.cache/firmware/sheng/fingerprint'",
-    ),
-    (
         "aks",
         "applekeystorestate-bio-unlock.patch",
         Path("NativeKeyStoreKeybag.h"),
