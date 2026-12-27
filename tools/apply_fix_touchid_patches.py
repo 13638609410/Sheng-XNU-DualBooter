@@ -79,6 +79,12 @@ PATCHES = (
     ),
     (
         "unixnu",
+        "unixnu-edk2-basetools-serial.patch",
+        Path("package/build.sh"),
+        "racing VfrLexer.cpp generation",
+    ),
+    (
+        "unixnu",
         "unixnu-build-boot-runtime-touchid.patch",
         Path("scripts/build-boot-runtime.py"),
         "fingerprint-libexec",

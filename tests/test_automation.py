@@ -1231,6 +1231,7 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             "unixnu-sheng-build-fingerprint-app-touchid.patch",
             "unixnu-sheng-fingerprint-probe-mesa.patch",
             "unixnu-sheng-fingerprint-ctl-acm-match.patch",
+            "unixnu-edk2-basetools-serial.patch",
             "unixnu-sheng-download-firmware-touchid.patch",
             "unixnu-sheng-extract-firmware-touchid.patch",
             "unixnu-check-fingerprint-runtime-host-touchid.patch",
@@ -1255,6 +1256,10 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("kAcmLibCallAddCredentialWithScopeOff", acm_patch)
         self.assertIn("kAcmProcessRawCommandOff", acm_patch)
         self.assertIn("0xFFFFFFFFFFFFFFFFull", acm_patch)
+        basetools_patch = (ROOT / "patches/fix-touchid/unixnu-edk2-basetools-serial.patch").read_text()
+        self.assertIn("GenFw", basetools_patch)
+        self.assertIn("VfrCompile", basetools_patch)
+        self.assertIn('-j1', basetools_patch)
         biometricd_source = (ROOT / "patches/fix-touchid/sheng_biometricd.m").read_text()
         self.assertIn("BKMatchDetailCredentialAdded", biometricd_source)
         self.assertIn("sheng_fpc_add_acm_match", biometricd_source)
