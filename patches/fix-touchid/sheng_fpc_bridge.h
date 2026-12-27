@@ -62,6 +62,19 @@ int sheng_fpc_identify_update(sheng_fpc_client *c, int *updated);
 /* Arm the one-shot AKS BioUnlocked state after a real forUnlock match. */
 int sheng_fpc_arm_bio_unlock(sheng_fpc_client *c);
 
+#define SHENG_FPC_ACM_MAX_CTX 256u
+typedef struct {
+    uint32_t user_id;
+    uint8_t identity_uuid[16];
+    uint8_t catacomb_uuid[16];
+    uint8_t db_hash[32];
+    uint32_t acm_context_len;
+    uint8_t acm_context[SHENG_FPC_ACM_MAX_CTX];
+} sheng_fpc_acm_match;
+
+/* Add a BiometryMatched credential to coreauthd's ACM context. */
+int sheng_fpc_add_acm_match(sheng_fpc_client *c, const sheng_fpc_acm_match *match);
+
 /* Template listing / deletion. */
 int sheng_fpc_list(sheng_fpc_client *c, sheng_fpc_fid *out, uint32_t max, uint32_t *count,
                    int32_t *ta_status);

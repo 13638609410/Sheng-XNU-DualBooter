@@ -232,7 +232,7 @@ K90 侧见第 2 节链接。
 1. 刷入新 boot 后运行 `/Users/apple/Desktop/编译双启动镜像.command` 生成并刷入：确认 `/private/var/ngpu/xpc/launchd.plist` 与签名生效，`pgrep biometrickitd` 不再出现原版进程，`com.apple.biometrickitd` 由 `sheng-biometricd` 提供；`ioreg -p IODeviceTree -l | grep -A3 mesa` 可见 `/arm-io/mesa`。
 2. 打开 System Settings → Touch ID & Password，确认出现 Touch ID 入口，尝试录入（需手指多次按压/抬起侧边传感器）、重命名、删除，观察 `log show --predicate 'process == "sheng-biometricd"'` 和 `/var/log/sheng-touchid.log`。
 3. 用 `sheng-fp-cli identify` 交叉验证 Touch ID 录入的模板可被现有 TA/Gatekeeper 身份体系识别；再验证锁屏 Touch ID 解锁（观察 `sysctl kern.unixnu_aks_diag` 的 selector 9/17 返回与 sls=7 是否触发）。
-4. 已知待适配风险：`BiometricKitXPCServer` 在 macOS 27.3 的 `performGetBiometrickitdInfoCommand:` 结构体布局沿用 K90/iOS 推测，若 System Settings 报错需真机日志校正；`BKMatchDetailCredentialSet/ACM` 尚未实现；Keychain 生物 ACL、第三方应用 LAContext 需后续验证。
+4. 已知待适配风险：`BiometricKitXPCServer` 在 macOS 27.3 的 `performGetBiometrickitdInfoCommand:` 结构体布局沿用 K90/iOS 推测，若 System Settings 报错需真机日志校正；ACM 凭据注入已实现（见第 12 节），待重新编译刷机验证；Keychain 生物 ACL、第三方应用 LAContext 需后续验证。
 
 
 ## 10. 首次刷入验证与修复（2026-12-27）
@@ -267,3 +267,16 @@ K90 侧见第 2 节链接。
 - `/var/log/sheng-touchid.log` 应出现本次启动的 `[sheng-touchid] listener active on com.apple.biometrickitd` 新日志。
 - `log show --last 5m --predicate 'process == "biometrickitd"'` 或 `subsystem == "org.unixnu.sheng.touchid"` 应出现 `sheng-biometricd starting`、`Mesa Touch ID XPC listener active` 等日志。
 - 打开 系统设置 → 触控 ID 与密码，确认出现添加指纹入口并测试录入。
+
+
+## 12. 第三次刷入后的匹配与 ACM 凭据修复（2026-12-27）
+
+新 boot 上真机日志已确认指纹匹配成功（`match ok uid=501 fid=... unlock=1 armed=1`），但锁屏仍被 coreauthd 拒绝，报错 `ACM policy evaluation succeeded, but ACM is still requesting 3:1 on ACMContext ... after a retry`。根因是 daemon 虽在 `BKMatchDetailUnlocked` 中返回 AKS 解锁状态，但未向 `op.acmContext` 对应的 ACM 上下文注入 `BiometryMatched`（type 3）凭据。
+
+本次改动：
+
+- 新增 `unixnu-sheng-fingerprint-ctl-acm-match.patch`：在 root-only 指纹控制通道增加 `SHENG_FP_CTL_ACM_MATCH` 请求；内核 `FingerprintProbe.cpp` 通过弱引用调用 `ACMKernContextCreateWithExternalForm`、`ACMKernCredentialCreate`、`LibCall_ACMCredentialSetProperty`、`ACMKernContextAddCredentialWithScope`，设置 `bio_flags=0x04`（Touch ID）、identity UUID、catacomb UUID、数据库 SHA-256 哈希、uid，并以 scope=1 注入凭据。
+- `sheng_fpc_bridge.[ch]` 新增 `sheng_fpc_add_acm_match()`；`sheng_biometricd.m` 在匹配成功后读取当前身份 UUID、catacomb UUID 和数据库哈希，调用注入接口，并仅在注入成功后返回 `BKMatchDetailCredentialAdded=@YES`，同时记录 `match acm uid=... add=... hash=...` 日志。
+- `tools/apply_fix_touchid_patches.py`、`tests/test_automation.py` 接入新补丁并通过 28 项自动化测试；arm64 daemon 与内核 `FingerprintProbe.cpp` 临时编译均通过。
+
+重新编译刷机后，锁屏触摸应能在 `sheng-biometricd` 日志看到 `match acm ... add=1`，且 coreauthd 不再报 `still requesting 3:1`；若 `add=0`，结合 daemon 日志与内核 `[fingerprint] ACM ...` 日志定位失败阶段。

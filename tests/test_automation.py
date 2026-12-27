@@ -1230,6 +1230,7 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             "unixnu-build-boot-runtime-touchid.patch",
             "unixnu-sheng-build-fingerprint-app-touchid.patch",
             "unixnu-sheng-fingerprint-probe-mesa.patch",
+            "unixnu-sheng-fingerprint-ctl-acm-match.patch",
             "unixnu-sheng-download-firmware-touchid.patch",
             "unixnu-sheng-extract-firmware-touchid.patch",
             "unixnu-check-fingerprint-runtime-host-touchid.patch",
@@ -1248,6 +1249,12 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("sheng_fingerprint_publish_mesa_node", probe_patch)
         self.assertIn('setName("mesa", gIODTPlane)', probe_patch)
         self.assertIn('setName("mesa");', probe_patch)
+        acm_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-fingerprint-ctl-acm-match.patch").read_text()
+        self.assertIn("SHENG_FP_CTL_ACM_MATCH", acm_patch)
+        self.assertIn("ACMKernContextAddCredentialWithScope", acm_patch)
+        biometricd_source = (ROOT / "patches/fix-touchid/sheng_biometricd.m").read_text()
+        self.assertIn("BKMatchDetailCredentialAdded", biometricd_source)
+        self.assertIn("sheng_fpc_add_acm_match", biometricd_source)
         extract_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-extract-firmware-touchid.patch").read_text()
         self.assertIn("fingerprint_tas_ready", extract_patch)
         self.assertIn("NON-HLOS.bin", extract_patch)

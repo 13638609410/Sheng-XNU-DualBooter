@@ -55,6 +55,12 @@ PATCHES = (
     ),
     (
         "device",
+        "unixnu-sheng-fingerprint-ctl-acm-match.patch",
+        Path("package/ShengFingerprint.h"),
+        "SHENG_FP_CTL_ACM_MATCH",
+    ),
+    (
+        "device",
         "unixnu-sheng-download-firmware-touchid.patch",
         Path("scripts/download-sheng-firmware.py"),
         "fingerprint_tas_ready",

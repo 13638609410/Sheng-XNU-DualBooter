@@ -1294,6 +1294,7 @@ static struct sheng_aks_readout sheng_aks_query(void)
     BOOL stopOnSuccess = isExtend ? NO : (op.stopOnSuccess || forUnlock || forCredentialSet);
     BOOL noBioLockout = op.noBioLockout;
     NSData *selectedBlob = [op.selectedIdentitiesBlob copy];
+    NSData *acmContext = [op.acmContext copy];
     BiometricKitXPCExportedClientObject *client = op.client;
     dispatch_queue_t cmdQ = [self cmdDispatchQueue] ?: dispatch_get_main_queue();
 
@@ -1367,6 +1368,35 @@ static struct sheng_aks_readout sheng_aks_query(void)
                         shouldStop = NO;
                         return;
                     }
+                    BOOL credentialAdded = NO;
+                    if (acmContext.length > 0) {
+                        NSUUID *catacombUUID = nil;
+                        NSData *dbHash = nil;
+                        int uuidRC = [self performGetCatacombUUIDCommand:uid outUUID:&catacombUUID];
+                        int hashRC = [self performGetCatacombHashCommand:uid outHash:&dbHash];
+                        if (acmContext.length <= SHENG_FPC_ACM_MAX_CTX &&
+                            uuidRC == 0 && hashRC == 0 &&
+                            catacombUUID != nil && dbHash.length == 32) {
+                            sheng_fpc_acm_match acm;
+                            memset(&acm, 0, sizeof(acm));
+                            acm.user_id = uid;
+                            acm.acm_context_len = (uint32_t)acmContext.length;
+                            memcpy(acm.acm_context, acmContext.bytes, acmContext.length);
+                            memcpy(acm.identity_uuid, uuidBytes, sizeof(acm.identity_uuid));
+                            [catacombUUID getUUIDBytes:acm.catacomb_uuid];
+                            memcpy(acm.db_hash, dbHash.bytes, sizeof(acm.db_hash));
+                            credentialAdded = (sheng_fpc_add_acm_match(&gFpc, &acm) == 0);
+                            uint8_t hashHead[4] = {0};
+                            memcpy(hashHead, dbHash.bytes, sizeof(hashHead));
+                            TLOG("match acm uid=%u len=%lu add=%d hash=%02x%02x%02x%02x",
+                                 uid, (unsigned long)acmContext.length, credentialAdded ? 1 : 0,
+                                 hashHead[0], hashHead[1], hashHead[2], hashHead[3]);
+                        } else {
+                            TLOG("match acm unavailable uid=%u len=%lu uuidRC=%d hashRC=%d hashLen=%lu",
+                                 uid, (unsigned long)acmContext.length, uuidRC, hashRC,
+                                 (unsigned long)dbHash.length);
+                        }
+                    }
                     if (stopOnSuccess) {
                         if (self->_currentOp == op) self->_currentOp = nil;
                         [self sendStatusMessage:SHENG_BK_STATUS_FINGER_OFF toClient:client];
@@ -1387,7 +1417,7 @@ static struct sheng_aks_readout sheng_aks_query(void)
                     NSDictionary *details = @{
                         @"BKMatchDetailLockoutState": @(sks),
                         @"BKMatchDetailUnlocked": @(unlockedNow),
-                        @"BKMatchDetailCredentialAdded": @NO,
+                        @"BKMatchDetailCredentialAdded": @(credentialAdded),
                         @"BKMatchDetailResultIgnored": @NO,
                     };
                     [client matchResult:ident details:details];

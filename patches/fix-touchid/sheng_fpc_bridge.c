@@ -46,6 +46,9 @@
 #define FPC_KM_AUTH_TYPE_FP       2u
 #define FPC_GK_MACOS_UID          10001u
 
+_Static_assert(SHENG_FPC_ACM_MAX_CTX == SHENG_FP_ACM_MAX_CTX,
+               "bridge ACM context buffer must match kernel request");
+
 static uint64_t fpc_monotonic_ms(void)
 {
     struct timespec now;
@@ -693,4 +696,23 @@ int sheng_fpc_arm_bio_unlock(sheng_fpc_client *c)
 {
     if (!c || c->fd < 0) return -1;
     return setsockopt(c->fd, SYSPROTO_CONTROL, SHENG_FP_CTL_BIO_UNLOCKED, NULL, 0) == 0 ? 0 : -1;
+}
+
+int sheng_fpc_add_acm_match(sheng_fpc_client *c, const sheng_fpc_acm_match *match)
+{
+    if (!c || c->fd < 0 || !match) return -1;
+    if (match->acm_context_len == 0 || match->acm_context_len > sizeof(match->acm_context)) {
+        errno = EINVAL;
+        return -1;
+    }
+    ShengFpAcmMatch req;
+    memset(&req, 0, sizeof(req));
+    req.user_id = match->user_id;
+    req.acm_scope = SHENG_FP_ACM_SCOPE_CONTEXT;
+    req.acm_context_len = match->acm_context_len;
+    memcpy(req.acm_context, match->acm_context, match->acm_context_len);
+    memcpy(req.identity_uuid, match->identity_uuid, sizeof(req.identity_uuid));
+    memcpy(req.catacomb_uuid, match->catacomb_uuid, sizeof(req.catacomb_uuid));
+    memcpy(req.db_hash, match->db_hash, sizeof(req.db_hash));
+    return setsockopt(c->fd, SYSPROTO_CONTROL, SHENG_FP_CTL_ACM_MATCH, &req, sizeof(req)) == 0 ? 0 : -1;
 }
