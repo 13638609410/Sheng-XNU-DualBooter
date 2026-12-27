@@ -1,13 +1,19 @@
 diff --git a/scripts/download-sheng-firmware.py b/scripts/download-sheng-firmware.py
-index aee6c4b..2892d21 100755
 --- a/scripts/download-sheng-firmware.py
 +++ b/scripts/download-sheng-firmware.py
-@@ -19,11 +19,28 @@ directory = ROOT / '.cache/firmware/sheng'
- BOARD = Path(os.environ.get('UNIXNU_DEVICE') or ROOT) / 'board.toml'
+@@ -15,15 +15,33 @@
+ import tomllib
+ 
+ ROOT = Path(__file__).resolve().parents[1]
+-directory = ROOT / '.cache/firmware/sheng'
+-BOARD = Path(os.environ.get('UNIXNU_DEVICE') or ROOT) / 'board.toml'
++DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or ROOT)
++directory = DEVICE / '.cache/firmware/sheng'
++BOARD = DEVICE / 'board.toml'
  image = tomllib.load(open(BOARD, 'rb'))['firmware']['image']
  URL, MD5 = image['url'], image['md5']
-+fingerprint_manifest = json.loads((ROOT / 'firmware/fingerprint/manifest.json').read_text())
-+fingerprint_dir = ROOT / '.cache/firmware/qcom/sm8550/sheng'
++fingerprint_manifest = json.loads((DEVICE / 'firmware/fingerprint/manifest.json').read_text())
++fingerprint_dir = DEVICE / '.cache/firmware/qcom/sm8550/sheng'
 +
 +
 +def fingerprint_tas_ready():
@@ -32,7 +38,7 @@ index aee6c4b..2892d21 100755
          print(f'firmware inputs already extracted from {URL.rsplit("/", 1)[1]}')
          raise SystemExit(0)
  parser = argparse.ArgumentParser(description=__doc__)
-@@ -49,7 +66,11 @@ if state_path.exists():
+@@ -49,7 +67,11 @@
      previous = json.loads(state_path.read_text())
      if any(previous.get(key) != state[key] for key in ('url', 'bytes', 'etag', 'chunk_bytes')):
          raise SystemExit('Resume metadata differs; preserve it for inspection before restarting')

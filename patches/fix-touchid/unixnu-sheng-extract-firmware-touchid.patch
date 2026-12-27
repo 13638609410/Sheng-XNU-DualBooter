@@ -1,5 +1,4 @@
 diff --git a/scripts/extract-sheng-firmware.py b/scripts/extract-sheng-firmware.py
-index aa523c9..3d82deb 100755
 --- a/scripts/extract-sheng-firmware.py
 +++ b/scripts/extract-sheng-firmware.py
 @@ -1,8 +1,9 @@
@@ -13,12 +12,16 @@ index aa523c9..3d82deb 100755
  import json
  from pathlib import Path
  import re
-@@ -12,6 +13,22 @@ import time
+@@ -11,20 +12,37 @@
+ import time
  
  ROOT = Path(__file__).resolve().parents[1]
- directory = ROOT / '.cache/firmware/sheng'
-+fingerprint_manifest = json.loads((ROOT / 'firmware/fingerprint/manifest.json').read_text())
-+fingerprint_dir = ROOT / '.cache/firmware/qcom/sm8550/sheng'
+-directory = ROOT / '.cache/firmware/sheng'
++import os
++DEVICE = Path(os.environ.get('UNIXNU_DEVICE') or ROOT)
++directory = DEVICE / '.cache/firmware/sheng'
++fingerprint_manifest = json.loads((DEVICE / 'firmware/fingerprint/manifest.json').read_text())
++fingerprint_dir = DEVICE / '.cache/firmware/qcom/sm8550/sheng'
 +
 +
 +def fingerprint_tas_ready():
@@ -36,7 +39,13 @@ index aa523c9..3d82deb 100755
  parser = argparse.ArgumentParser(description=__doc__)
  parser.add_argument('--delete-archive', action='store_true')
  args = parser.parse_args()
-@@ -24,7 +41,7 @@ if record_path.is_file():
+-import os
+ import tomllib
+-board = Path(os.environ.get('UNIXNU_DEVICE') or ROOT) / 'board.toml'
++board = DEVICE / 'board.toml'
+ image = tomllib.load(open(board, 'rb'))['firmware']['image']
+ record_path = directory / 'porting-inputs.json'
+ if record_path.is_file():
      import json as _json
      record = _json.loads(record_path.read_text())
      if (record.get('archive_deleted') and record.get('source_url') == image['url']
@@ -45,7 +54,7 @@ index aa523c9..3d82deb 100755
          print('firmware inputs already extracted; nothing to do')
          raise SystemExit(0)
  states = list(directory.glob('*.tgz.ranges.json'))
-@@ -35,12 +52,16 @@ if (not download.get('verified') or download.get('url') != image['url'] or
+@@ -35,12 +53,16 @@
          download.get('md5') != image['md5'] or download.get('sha256') != image['sha256']):
      raise SystemExit('Download must finish its verification against board.toml [firmware.image] first')
  archive = directory / download['url'].rsplit('/', 1)[1]
@@ -62,7 +71,7 @@ index aa523c9..3d82deb 100755
  started = time.monotonic()
  last = started
  total_kept = 0
-@@ -51,15 +72,48 @@ with gzip.open(archive, 'rb') as inflated:
+@@ -51,14 +73,47 @@
              if not member.isfile():
                  continue
              name = Path(member.name).name
@@ -79,7 +88,7 @@ index aa523c9..3d82deb 100755
                  if time.monotonic() - last >= 15:
                      print(f'Scanning {member.name}: {member.size / 1024**2:.0f} MiB (not extracted)', flush=True)
                      last = time.monotonic()
-                 continue
++                continue
 +            if fingerprint_name is not None:
 +                if fingerprint_name in fingerprint_inputs:
 +                    raise SystemExit(f'Duplicate fingerprint input {fingerprint_name} in firmware archive')
@@ -110,11 +119,10 @@ index aa523c9..3d82deb 100755
 +                    partial.replace(destination)
 +                fingerprint_inputs[fingerprint_name] = {'tar_path': member.name, 'bytes': length, 'sha256': digest.hexdigest()}
 +                print(f'Kept {fingerprint_name}: {length / 1024**2:.1f} MiB', flush=True)
-+                continue
+                 continue
              if member.size > 512 * 1024**2 or total_kept + member.size > 2 * 1024**3:
                  raise SystemExit(f'Unexpectedly large selected input: {member.name}')
-             destination = output / name
-@@ -85,9 +139,32 @@ with gzip.open(archive, 'rb') as inflated:
+@@ -85,9 +140,32 @@
          pass
  if not any(entry['file'].lower().startswith('xbl') for entry in selected):
      raise SystemExit('No XBL input was found; preserve the archive for inspection')
