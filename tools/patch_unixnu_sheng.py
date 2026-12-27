@@ -185,6 +185,7 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     board_text = storage_patches.patch_board_text(board_text)
     board_text = orientation_sns_patches.patch_board_text(board_text)
     board_text = display_rotation_patches.patch_board_text(board_text)
+    board_text = keybag_patches.patch_board_text(board_text)
     root_text = patch_root_layout_text(root_layout_path.read_text())
 
     # Validate the patched TOML before writing either file.

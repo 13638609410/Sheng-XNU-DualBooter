@@ -1350,9 +1350,32 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("lockUser", text)
         self.assertIn("native_aks_encode_state_user", text)
         self.assertIn("changeUserPasscodeByHandle", text)
+        self.assertIn("native_aks_caller_is_lastatus", text)
+        self.assertIn("native_aks_keybag_locked_fast", text)
+        acm_patch = ROOT / "patches/fix-keybag/applekeystorestate-mkb-acm-verify.patch"
+        self.assertTrue(acm_patch.is_file())
+        acm_text = acm_patch.read_text()
+        for marker in (
+            "const bool withAcm = args->scalarInput[4] != 0;",
+            "verifyWithPrepared(keys.current, cb, snap.uid, &keys.pending, !withAcm)",
+            "verified = kAksUnsupported",
+            "bool recordFailure = true",
+            "if (!recordFailure) return kStatusWrongPasscode;",
+            "const uint32_t itemCount",
+            "keys.derive(cb, packed + 8, passLenEff, snap)",
+            "if (packed[8u + i] == 0u) { passLenEff = i; break; }",
+            "native_aks_call_detail(0x4000u + passLen, 1u, passHash, verified)",
+            "out[pos++] = 2; out[pos++] = 0; out[pos++] = 0; out[pos++] = 0;",
+        ):
+            self.assertIn(marker, acm_text)
+        keybag_tool = (ROOT / "tools/apply_fix_keybag_patches.py").read_text()
+        self.assertIn("ACM_VERIFY_PATCH", keybag_tool)
+        self.assertIn("apply_patch(repo, ACM_VERIFY_PATCH, EXPECTED_FILES)", keybag_tool)
         device_patch = ROOT / "patches/fix-keybag/unixnu-sheng-aks-per-user-enabled.patch"
         self.assertTrue(device_patch.is_file())
-        self.assertIn("native_aks_per_user_enabled", device_patch.read_text())
+        device_text = device_patch.read_text()
+        self.assertIn("native_aks_per_user_enabled", device_text)
+        self.assertIn("native_aks_caller_is_lastatus", device_text)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn("keybag_patches.main([str(unixnu_dir)])", patch_tool)
         self.assertIn("keybag_patches.apply_device_patch(device_dir)", patch_tool)
