@@ -4,6 +4,7 @@
 all: selector
 
 selector:
+	python3 tools/gen_assets.py --icons-only
 	$(MAKE) -C firmware/selector all
 
 assets:
