@@ -26,6 +26,7 @@ import apply_fix_camera_color_patches as camera_color_patches  # noqa: E402
 import apply_fix_audio_hal_split_patches as audio_hal_patches  # noqa: E402
 import apply_fix_orientation_sns_patches as orientation_patches  # noqa: E402
 import apply_fix_display_rotation_patches as display_rotation_patches  # noqa: E402
+import apply_fix_lcd_patches as lcd_patches  # noqa: E402
 import apply_fix_touchid_patches as touchid_patches  # noqa: E402
 import apply_fix_keybag_patches as keybag_patches  # noqa: E402
 import patch_unixnu_sheng as patch  # noqa: E402
@@ -99,6 +100,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
         display_rotation_patcher = mock.patch.object(display_rotation_patches, "main", return_value=0)
         self._display_rotation_patch_main = display_rotation_patcher.start()
         self.addCleanup(display_rotation_patcher.stop)
+        lcd_patcher = mock.patch.object(lcd_patches, "main", return_value=0)
+        self._lcd_patch_main = lcd_patcher.start()
+        self.addCleanup(lcd_patcher.stop)
         watchdog_patcher = mock.patch.object(watchdog_patches, "main", return_value=0)
         self._watchdog_patch_main = watchdog_patcher.start()
         self.addCleanup(watchdog_patcher.stop)
@@ -202,6 +206,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
             self._display_rotation_patch_main.assert_called_once_with(
                 [str((Path(tmp) / "UniXNU").resolve())]
             )
+            self._lcd_patch_main.assert_called_once_with(
+                [str((Path(tmp) / "UniXNU").resolve())]
+            )
             self._watchdog_patch_main.assert_called_once_with([str(device.resolve())])
             self._storage_patch_main.assert_called_once_with(
                 [str(device.resolve()), "--unixnu", str((Path(tmp) / "UniXNU").resolve())]
@@ -229,6 +236,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
             )
             self._powerlog_patch_main.assert_called_once_with([str(custom.resolve())])
             self._display_rotation_patch_main.assert_called_once_with([str(custom.resolve())])
+            self._lcd_patch_main.assert_called_once_with([str(custom.resolve())])
             self._keybag_patch_main.assert_called_once_with([str(custom.resolve())])
 
     def test_rejects_missing_or_duplicate_root_layout_line(self) -> None:
@@ -1180,6 +1188,55 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             self.assertEqual((repo / "NativeLegacyDisplay.cpp").read_text(), "line1\nline2-patched\n")
             with self.assertRaises(display_rotation_patches.PatchError):
                 display_rotation_patches.apply_patch(repo, mini, (Path("Missing.cpp"),))
+
+    def test_lcd_patch_wired_and_applies_idempotently(self) -> None:
+        patch_file = ROOT / "patches/fix-lcd/gopframebuffer-macos-display-identity.patch"
+        self.assertTrue(patch_file.is_file(), patch_file)
+        text = patch_file.read_text()
+        for marker in (
+            "diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp",
+            "gShengDisplayCompatMeta",
+            "SPDisplaysReporter (macOS 27.3) only enumerates display objects",
+            "IOMobileFramebufferShim",
+            "AppleCLCD2",
+            "AppleCLCD",
+            "ShengDisplayShimMeta",
+            "OSMetaClassConstructorInit(NativeLegacyDisplay, IOMobileFramebufferLegacy, )",
+            "NativeLegacyDisplay::getMetaClass() const",
+        ):
+            self.assertIn(marker, text)
+        self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
+        patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
+        self.assertIn("lcd_patches.main([str(unixnu_dir)])", patch_tool)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp) / "repo"
+            repo.mkdir()
+            (repo / "NativeLegacyDisplay.cpp").write_text("line1\nline2\n")
+            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
+            subprocess.run(
+                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.com",
+                 "commit", "-qm", "init"],
+                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+            )
+            mini = Path(tmp) / "mini.patch"
+            mini.write_text(
+                """\
+diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+--- a/NativeLegacyDisplay.cpp
++++ b/NativeLegacyDisplay.cpp
+@@ -1,2 +1,2 @@
+ line1
+-line2
++line2-patched
+"""
+            )
+            self.assertEqual(lcd_patches.apply_patch(repo, mini, (Path("NativeLegacyDisplay.cpp"),)), "applied")
+            self.assertEqual(lcd_patches.apply_patch(repo, mini, (Path("NativeLegacyDisplay.cpp"),)), "already applied")
+            self.assertEqual((repo / "NativeLegacyDisplay.cpp").read_text(), "line1\nline2-patched\n")
+            with self.assertRaises(lcd_patches.PatchError):
+                lcd_patches.apply_patch(repo, mini, (Path("Missing.cpp"),))
 
     def test_audio_hal_split_patch_wired_and_applies_idempotently(self) -> None:
         patch_file = ROOT / "patches/fix-audio-hal-split/unixnu-sheng-audio-hal-split-devices.patch"
