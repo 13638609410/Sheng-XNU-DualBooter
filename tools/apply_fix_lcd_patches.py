@@ -25,6 +25,7 @@ RUNTIME_PATCH = PATCH_DIR / "unixnu-lcd-display-override.patch"
 DEVICE_PATCH = PATCH_DIR / "unixnu-sheng-sgx-device-type.patch"
 DEVICE_BACKLIGHT_PATCH = PATCH_DIR / "unixnu-sheng-backlight-900nits-diag.patch"
 DEVICE_REFRESH_PATCH = PATCH_DIR / "unixnu-sheng-dpu9-refresh.patch"
+DEVICE_POWER_WAKE_PATCH = PATCH_DIR / "unixnu-sheng-power-wake-display.patch"
 DRIVER_FILES = (Path("NativeLegacyDisplay.cpp"),)
 RUNTIME_FILES = (Path("scripts/build-boot-runtime.py"),)
 DEVICE_FILES = (Path("package/GpuPowerProbe.cpp"),)
@@ -34,6 +35,7 @@ DEVICE_REFRESH_FILES = (
     Path("package/BootDiagExport.c"),
     Path("package/ShengDisplayStandby.cpp"),
 )
+DEVICE_POWER_WAKE_FILES = (Path("package/ButtonProbe.cpp"),)
 
 
 class PatchError(RuntimeError):
@@ -94,6 +96,10 @@ def apply_device_backlight_patch(sheng: Path) -> str:
 
 def apply_device_refresh_patch(sheng: Path) -> str:
     return apply_patch(sheng.resolve(), DEVICE_REFRESH_PATCH, DEVICE_REFRESH_FILES)
+
+
+def apply_device_power_wake_patch(sheng: Path) -> str:
+    return apply_patch(sheng.resolve(), DEVICE_POWER_WAKE_PATCH, DEVICE_POWER_WAKE_FILES)
 
 
 def main(argv: list[str] | None = None) -> int:
