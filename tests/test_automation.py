@@ -1318,6 +1318,10 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "sendDualDsiVideoDcsLongBatch",
             "kDsiTrigBlockDmaWithinFrame",
             "sheng_dsi_pack_packet",
+            "diff --git a/package/TouchProbe.cpp b/package/TouchProbe.cpp",
+            "sheng_touch_post_display_wake",
+            "restoreScan(true)",
+            "native_touch_loop_step",
             "native_dpu9_refresh_diag",
             "frc=%u/%u/%u",
             "[dpu9 refresh] attempts=",
@@ -1358,6 +1362,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/ShengDpu9Backend.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/ShengDisplayStandby.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
+        self.assertIn(Path("package/TouchProbe.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/ButtonProbe.cpp"), lcd_patches.DEVICE_POWER_WAKE_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
