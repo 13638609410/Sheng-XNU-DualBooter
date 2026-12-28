@@ -1243,6 +1243,9 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             'setProperty("PreferredTimingElements",timings)',
             "selectedRefreshHz()",
             "ops->setRefreshRate(ops->context,hz)",
+            "native_legacy_display_mode_switch_time",
+            "gDisplayModeSwitchTime",
+            "timingID!=selectedTimingID()",
         ):
             self.assertIn(marker, identity_refresh_text)
         runtime_patch = ROOT / "patches/fix-lcd/unixnu-lcd-display-override.patch"
@@ -1265,6 +1268,10 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "kMaxNits = 900",
             "kMinMilliNits = 2439",
             "native_backlight_jump_log",
+            "native_backlight_suppressed",
+            "rawReq == (400u << 16)",
+            "native_legacy_display_mode_switch_time",
+            "[backlight suppressed]",
             "WindowServer reads these as 16.16 fixed-point nits",
             "[backlight req] total=",
         ):
