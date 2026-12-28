@@ -29,7 +29,11 @@ DRIVER_FILES = (Path("NativeLegacyDisplay.cpp"),)
 RUNTIME_FILES = (Path("scripts/build-boot-runtime.py"),)
 DEVICE_FILES = (Path("package/GpuPowerProbe.cpp"),)
 DEVICE_BACKLIGHT_FILES = (Path("package/AppleARMBacklight.cpp"), Path("package/BootDiagExport.c"))
-DEVICE_REFRESH_FILES = (Path("package/ShengDpu9Backend.cpp"), Path("package/BootDiagExport.c"))
+DEVICE_REFRESH_FILES = (
+    Path("package/ShengDpu9Backend.cpp"),
+    Path("package/BootDiagExport.c"),
+    Path("package/ShengDisplayStandby.cpp"),
+)
 
 
 class PatchError(RuntimeError):

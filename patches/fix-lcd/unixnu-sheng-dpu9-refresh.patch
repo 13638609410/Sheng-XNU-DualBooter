@@ -1,15 +1,26 @@
 diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 --- a/package/ShengDpu9Backend.cpp
 +++ b/package/ShengDpu9Backend.cpp
-@@ -39,6 +39,7 @@
+@@ -39,12 +39,18 @@ extern "C" {
  // background-only present. These counters persist across standby and restart.
  uint32_t native_dpu9_layer_stats[2][native_dpu::kMaxLayers + 1u];
  uint32_t native_dpu9_video_stats[15];
-+uint32_t native_dpu9_refresh_diag[8];
++uint32_t native_dpu9_refresh_diag[11];
  bool sheng_dp_dpu_is_active(void) __attribute__((weak_import));
  void native_adreno_scanout_released(void) __attribute__((weak_import));
  bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
-@@ -155,8 +156,30 @@
+ bool sheng_display_standby_clocks_gated(void) __attribute__((weak_import));
+ bool sheng_display_standby_mmio_enter(void) __attribute__((weak_import));
+ void sheng_display_standby_mmio_exit(void) __attribute__((weak_import));
++#if defined(SHENG_DPU9_HOST_TEST)
++static int sheng_display_standby_panel_refresh_resync(uint32_t) { return 0; }
++#else
++int sheng_display_standby_panel_refresh_resync(uint32_t hz) __attribute__((weak_import));
++#endif
+ }
+ 
+ #ifndef SHENG_DPU9_HOST_TEST
+@@ -155,7 +161,29 @@ constexpr unsigned kLmBlendStageEnd      = 11u; // exclusive (stages 0..10)
  // INTF_1 (DSI0) & INTF_2 (DSI1) video-mode registers for frameCounter latch gate.
  // On SM8550 DPU 9.0, INTF_TIMING_ENGINE_EN is offset 0x0000 (ShengDisplayStandby.h:49, ShengDp.cpp:1073).
  constexpr uint32_t kIntfTimingEn         = 0x0000u;
@@ -19,7 +30,7 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +constexpr uint32_t kIntfLineCount        = 0x00b0u;
 +constexpr uint32_t kCtlIntfFlush         = 0x0110u;
 +constexpr uint32_t kCtlFlushIntfSummary  = 1u << 31;
-
++
 +// SM8550 DSI 6G v2.7 physical offsets (msm dsi.xml + DSI_6G_REG_SHIFT=4).
 +constexpr uint32_t kDsiActiveH           = 0x0024u;
 +constexpr uint32_t kDsiActiveV           = 0x0028u;
@@ -36,11 +47,10 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +constexpr uint32_t kShengVtotal60        = 4396u;
 +constexpr uint32_t kRefreshFirstLine     = 140u;   // vsync 2 + vbp 138
 +constexpr uint32_t kRefreshLastLine      = 1156u;  // first half of active 2032 lines
-+
+ 
  constexpr uint32_t kDpuFetchCfgReset     = 0x00000087u;
  constexpr uint32_t kSsppDangerLutDefault = 0x0003ffffu;
- constexpr uint32_t kSsppSafeLutDefault   = 0x0000fe00u;
-@@ -709,6 +732,12 @@
+@@ -709,6 +737,15 @@ struct Dpu9State {
      uint32_t vfpDcsCount = 0u;
      uint32_t lastDsiSched = 0u;
      uint32_t dma45Releases = 0u;
@@ -50,15 +60,16 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +    uint32_t refreshLastHz = 0u;
 +    uint32_t refreshLastPeriod = 0u;
 +    uint32_t refreshLastDsiTotal = 0u;
++    uint32_t refreshDcsOk = 0u;
++    uint32_t refreshDcsFail = 0u;
++    uint32_t refreshLastDcsErr = 0u;
  };
-
+ 
  Dpu9State gDpu9;
-@@ -2358,14 +2387,210 @@
-     const uint32_t n = st->busy.copyActive(outKeys, maxKeys);
-     hwUnlock();
+@@ -2360,12 +2397,232 @@ static uint32_t dpu9ActiveScanoutKeys(void *ctx, native_dpu::SurfaceKey *outKeys
      return n;
-+}
-+
+ }
+ 
 +static void refreshSpin() {
 +#if defined(__aarch64__)
 +    __asm__ volatile("yield" ::: "memory");
@@ -96,8 +107,8 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +        refreshSpin();
 +    }
 +    return false;
- }
-
++}
++
 +static bool refreshDelayLocked(const Dpu9State &st, uint64_t ns) {
 +    if (!st.io.nowAbs) return true;
 +    const uint64_t start = st.io.nowAbs(st.io.cookie);
@@ -233,6 +244,7 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 -    if (ok) st->refreshHz = hz;
 +    const bool allowed = st->started && (hz == 60u || hz == 90u || hz == 120u || hz == 144u);
 +    bool ok = allowed;
++    bool switched = false;
 +    uint32_t err = 0u;
 +    if (!allowed) {
 +        err = 1u;
@@ -245,6 +257,7 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +        } else {
 +            err = dpu9SwitchRefreshLocked(*st, hz);
 +            ok = (err == 0u);
++            switched = ok;
 +        }
 +    }
 +    if (ok) {
@@ -255,6 +268,25 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +    }
 +    st->refreshLastErr = ok ? 0u : (err ? err : 8u);
 +    st->refreshLastHz = hz;
++    hwUnlock();
++
++    if (switched) {
++        int rc = -5;
++        if (&sheng_display_standby_panel_refresh_resync) {
++            rc = sheng_display_standby_panel_refresh_resync(hz);
++        }
++        hwLock();
++        if (rc == 0) {
++            ++st->refreshDcsOk;
++            st->refreshLastDcsErr = 0u;
++        } else {
++            ++st->refreshDcsFail;
++            st->refreshLastDcsErr = rc < 0 ? uint32_t(-rc) : uint32_t(rc);
++        }
++        hwUnlock();
++    }
++
++    hwLock();
 +    native_dpu9_refresh_diag[0] = st->refreshSwitches + st->refreshFailures;
 +    native_dpu9_refresh_diag[1] = st->refreshSwitches;
 +    native_dpu9_refresh_diag[2] = st->refreshFailures;
@@ -263,9 +295,50 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +    native_dpu9_refresh_diag[5] = st->refreshLastPeriod;
 +    native_dpu9_refresh_diag[6] = st->refreshLastDsiTotal;
 +    native_dpu9_refresh_diag[7] = st->refreshHz;
++    native_dpu9_refresh_diag[8] = st->refreshDcsOk;
++    native_dpu9_refresh_diag[9] = st->refreshDcsFail;
++    native_dpu9_refresh_diag[10] = st->refreshLastDcsErr;
      hwUnlock();
      return ok;
  }
+diff --git a/package/ShengDisplayStandby.cpp b/package/ShengDisplayStandby.cpp
+--- a/package/ShengDisplayStandby.cpp
++++ b/package/ShengDisplayStandby.cpp
+@@ -1017,6 +1017,34 @@ extern "C" void sheng_display_standby_probe(void) {
+     __atomic_store_n(&gState, st, __ATOMIC_RELEASE);
+ }
+ 
++// Linux nt36532e_seamless_mode_post_kickoff() refires the panel frame-rate control page after a
++// seamless VFP switch even when the 120/60 Hz register values are unchanged. Send the batch in
++// one video-mode command DMA transfer so the panel TCON resyncs its internal frame-rate state.
++extern "C" int sheng_display_standby_panel_refresh_resync(uint32_t hz) {
++    StandbyState *st = __atomic_load_n(&gState, __ATOMIC_ACQUIRE);
++    if (!st || !st->lock || !st->dmaBuf || !st->dmaPa) return -1;
++    uint8_t b2 = 0x00u, b3 = 0x00u;
++    if (hz == 120u || hz == 60u) {
++        b2 = 0x91u;
++        b3 = 0x40u;
++    } else if (hz == 90u || hz == 50u || hz == 48u || hz == 30u) {
++        b3 = 0x80u;
++    }
++    const uint8_t seq[4][2] = {
++        {0xffu, 0x10u}, {0xfbu, 0x01u}, {0xb2u, b2}, {0xb3u, b3}
++    };
++    uint8_t packets[16];
++    for (unsigned i = 0; i < 4u; ++i) {
++        sheng_dsi_pack_dcs_short(0u, seq[i][0], 1, seq[i][1], i == 3u, packets + i * 4u);
++    }
++    IOLockLock(st->lock);
++    const bool ready = !st->clocksGated && !st->inSystemSleep &&
++        (st->state == SHENG_DISP_STATE_AWAKE || st->state == SHENG_DISP_STATE_FAULTED);
++    const bool sent = ready && sendDualDsiPacket(st, packets, sizeof packets, true, 0xb3u);
++    IOLockUnlock(st->lock);
++    return sent ? 0 : -2;
++}
++
+ extern "C" int sheng_display_standby_control(int set, int value) {
+     StandbyState *st = __atomic_load_n(&gState, __ATOMIC_ACQUIRE);
+     if (!st || !st->lock || !st->active) return -1;
 diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c
 --- a/package/BootDiagExport.c
 +++ b/package/BootDiagExport.c
@@ -273,7 +346,7 @@ diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c
  extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
  extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
  extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
-+extern volatile uint32_t native_dpu9_refresh_diag[8] __attribute__((weak_import));
++extern volatile uint32_t native_dpu9_refresh_diag[11] __attribute__((weak_import));
  extern volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_import));
  extern volatile uint32_t native_dpu9_live_diag[16] __attribute__((weak_import));
  extern uint32_t native_dpu9_layer_stats[2][5] __attribute__((weak_import));
@@ -283,9 +356,9 @@ diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c
      DD_PUT(f_dpu9, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
 +    if (&native_dpu9_refresh_diag) {
 +      static const char f_ref[] BL_DC_STR =
-+        "[dpu9 refresh] attempts=%u ok=%u fail=%u err=%u req=%u intf_vp=%u dsi_total=0x%x cur=%u\n";
++        "[dpu9 refresh] attempts=%u ok=%u fail=%u err=%u req=%u intf_vp=%u dsi_total=0x%x cur=%u dcs=%u/%u/%u\n";
 +      const volatile uint32_t *r = native_dpu9_refresh_diag;
-+      DD_PUT(f_ref, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7]);
++      DD_PUT(f_ref, r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9], r[10]);
 +    }
      if (&native_dpu9_ubwc_diag) {
        static const char f_ubwc[] BL_DC_STR =

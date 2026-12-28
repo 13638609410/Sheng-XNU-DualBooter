@@ -1287,12 +1287,15 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         for marker in (
             "diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp",
             "diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c",
+            "diff --git a/package/ShengDisplayStandby.cpp b/package/ShengDisplayStandby.cpp",
             "kDsiTimingDb          = 0x01e8u",
             "dpu9SwitchRefreshLocked",
             "st.io.wrMdp(st.io.cookie, base + kIntfVsyncPeriod, targetVtotal * htotal)",
             "native_dpu9_refresh_diag",
             "targetVtotal * htotal",
             "[dpu9 refresh] attempts=",
+            "sheng_display_standby_panel_refresh_resync",
+            "dcs=%u/%u/%u",
         ):
             self.assertIn(marker, refresh_text)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
@@ -1302,6 +1305,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/ShengDpu9Backend.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_REFRESH_FILES)
+        self.assertIn(Path("package/ShengDisplayStandby.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn("lcd_patches.main([str(unixnu_dir)])", patch_tool)
         self.assertIn("lcd_patches.apply_device_patch(device_dir)", patch_tool)
