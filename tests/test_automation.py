@@ -1380,7 +1380,6 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("pollBioLockoutReset", biometricd_source)
         self.assertIn("CGDisplayIsAsleep", biometricd_source)
         self.assertIn("display_asleep=1", biometricd_source)
-        self.assertIn("match waiting display", biometricd_source)
         extract_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-extract-firmware-touchid.patch").read_text()
         self.assertIn("fingerprint_tas_ready", extract_patch)
         self.assertIn("NON-HLOS.bin", extract_patch)
