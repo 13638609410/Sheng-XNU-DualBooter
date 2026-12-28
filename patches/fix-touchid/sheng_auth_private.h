@@ -42,6 +42,8 @@ enum {
 - (void)_setQueue:(dispatch_queue_t)queue;
 @end
 
+@class BiometricKitAccessory;
+
 @interface BiometricKitIdentity : NSObject <NSSecureCoding, NSCopying>
 + (instancetype)biometricKitIdentity;
 @property (nonatomic, strong) NSUUID *uuid;
@@ -55,6 +57,7 @@ enum {
 @property (nonatomic, assign) int64_t matchCount;
 @property (nonatomic, assign) int64_t matchCountContinuous;
 @property (nonatomic, assign) int64_t updateCount;
+@property (nonatomic, strong) BiometricKitAccessory *accessory;
 @end
 
 @interface BiometricKitXPCExportedClientObject : NSObject
@@ -131,6 +134,9 @@ enum {
                    filter:(NSDictionary *)filter
                   options:(NSDictionary *)options
                    client:(id)client;
+- (int)updateIdentity:(BiometricKitIdentity *)identity
+           withOptions:(NSDictionary *)options
+            withClient:(id)client;
 - (BKCatacomb *)catacomb;
 - (NSRecursiveLock *)catacombLock;
 - (int)readCatacombState;

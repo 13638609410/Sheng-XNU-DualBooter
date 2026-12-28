@@ -268,6 +268,8 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
     int _sysIdentEnabled;
     int _sysLoginEnabled;
     int _sysUnlockLifetime;
+    dispatch_queue_t _lockoutQueue;
+    BOOL _lockoutWatchActive;
     NSUUID *_catacombUUID;
     BOOL _hasPersistedCatacombUUID;
     uint8_t _persistedCatacombUUID[16];
@@ -657,6 +659,50 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
     return rc == -2 ? EIO : rc;
 }
 
+/* The framework's default updateIdentity replaces or drops the catalog entry when the
+ * client-supplied identity has no hardware entity (macOS Settings calls this right after
+ * enrollment). Keep the existing identity, preserve its entity/accessory, apply metadata
+ * updates in place, and save the catalog. */
+- (int)updateIdentity:(BiometricKitIdentity *)incoming
+          withOptions:(NSDictionary *)options
+           withClient:(id)client
+{
+    (void)options;
+    (void)client;
+    if (incoming == nil || incoming.uuid == nil) return EINVAL;
+    uint32_t uid = [self shengUserID];
+    NSRecursiveLock *lock = [self catacombLock];
+    [lock lock];
+    BiometricKitIdentity *existing = [super getIdentityObjectByUserID:uid UUID:incoming.uuid];
+    if (existing == nil && incoming.userID != 0 && incoming.userID != uid)
+        existing = [super getIdentityObjectByUserID:incoming.userID UUID:incoming.uuid];
+    int rc = 0;
+    if (existing == nil) {
+        rc = ENOENT;
+    } else {
+        const int keepEntity = existing.entity;
+        if (incoming.name.length > 0) existing.name = incoming.name;
+        if (incoming.creationTime != nil) existing.creationTime = incoming.creationTime;
+        if (incoming.type > 0) existing.type = incoming.type;
+        existing.attribute = incoming.attribute;
+        existing.flags = incoming.flags;
+        if (incoming.accessory != nil) existing.accessory = incoming.accessory;
+        existing.entity = keepEntity;
+        if (incoming.matchCount > existing.matchCount) existing.matchCount = incoming.matchCount;
+        if (incoming.matchCountContinuous > existing.matchCountContinuous)
+            existing.matchCountContinuous = incoming.matchCountContinuous;
+        if (incoming.updateCount > existing.updateCount) existing.updateCount = incoming.updateCount;
+        rc = [self saveCatacombForIdentity:existing];
+        if (!rc) rc = [self verifyMesaCatalog];
+        TLOG("update identity uid=%u entity=%d flags=0x%x rc=%d",
+             uid, keepEntity, (unsigned)existing.flags, rc);
+        if (rc) TERR("update identity save failed rc=%d entity=%d", rc, keepEntity);
+    }
+    [lock unlock];
+    if (!rc) [self syncPersistedCatacombUUIDIfNeeded];
+    return rc;
+}
+
 /* ---- device / identity queries ---- */
 - (int)performGetDeviceHardwareStateCommand:(uint32_t *)outState
 {
@@ -665,18 +711,73 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
     return 0;
 }
 
+/* Password unlock does not call biometrickitd while the screen is unlocked, so a
+ * one-shot query in performGetSKSLockStateCommand misses the keybag-unlocked window.
+ * Poll AKS while locked out and clear the software lockout once the keybag reports
+ * unlocked-since-boot without the locked bit. */
+- (void)pollBioLockoutReset
+{
+    BOOL active = NO;
+    @synchronized (self) { active = _lockoutWatchActive; }
+    if (!active) return;
+    struct sheng_aks_readout aks = sheng_aks_query();
+    if (aks.ok && (aks.flags & SHENG_AKS_FLAG_LOCKED) == 0 &&
+        (aks.flags & SHENG_AKS_FLAG_BEEN_UNLOCKED) != 0) {
+        BOOL changed = NO;
+        @synchronized (self) {
+            if (_bioLockedOut || _bioFailCount != 0) {
+                _bioLockedOut = NO;
+                _bioFailCount = 0;
+                changed = YES;
+            }
+            _lockoutWatchActive = NO;
+        }
+        if (changed) {
+            TLOG("bio lockout cleared after keybag unlock");
+            [self postGeneralLockoutStateNotification];
+        }
+        return;
+    }
+    if (_lockoutQueue == nil) return;
+    __weak ShengBiometricServer *weakSelf = self;
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(250 * NSEC_PER_MSEC)),
+                   _lockoutQueue, ^{
+        ShengBiometricServer *strongSelf = weakSelf;
+        if (strongSelf != nil) [strongSelf pollBioLockoutReset];
+    });
+}
+
+- (void)startBioLockoutResetWatch
+{
+    @synchronized (self) {
+        if (_lockoutWatchActive) return;
+        _lockoutWatchActive = YES;
+    }
+    if (_lockoutQueue == nil) return;
+    __weak ShengBiometricServer *weakSelf = self;
+    dispatch_async(_lockoutQueue, ^{
+        ShengBiometricServer *strongSelf = weakSelf;
+        if (strongSelf != nil) [strongSelf pollBioLockoutReset];
+    });
+}
+
 - (int)performGetSKSLockStateCommand:(uint32_t)uid outState:(uint32_t *)outState
 {
     (void)uid;
     struct sheng_aks_readout aks = sheng_aks_query();
-    if (aks.ok && (aks.flags & SHENG_AKS_FLAG_LOCKED) == 0 &&
-        (aks.flags & SHENG_AKS_FLAG_BEEN_UNLOCKED) != 0) {
-        _bioFailCount = 0;
-        _bioLockedOut = NO;
+    BOOL lockedOut = NO;
+    @synchronized (self) {
+        if (aks.ok && (aks.flags & SHENG_AKS_FLAG_LOCKED) == 0 &&
+            (aks.flags & SHENG_AKS_FLAG_BEEN_UNLOCKED) != 0) {
+            _bioFailCount = 0;
+            _bioLockedOut = NO;
+            _lockoutWatchActive = NO;
+        }
+        lockedOut = _bioLockedOut;
     }
     bool unlockEnabled = _userUnlockEnabled && _sysUnlockEnabled && _sysBiometryEnabled;
     bool applePayEnabled = _userApplePayEnabled && _sysBiometryEnabled;
-    uint32_t state = sheng_sks_lockout_state(aks.ok, aks.flags, aks.backoff, _bioLockedOut,
+    uint32_t state = sheng_sks_lockout_state(aks.ok, aks.flags, aks.backoff, lockedOut,
                                              unlockEnabled, applePayEnabled);
     if (outState) *outState = state;
     return 0;
@@ -869,7 +970,8 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
 - (int)performForceBioLockoutCommand:(uint32_t)uid
 {
     (void)uid;
-    _bioLockedOut = YES;
+    @synchronized (self) { _bioLockedOut = YES; }
+    [self startBioLockoutResetWatch];
     return 0;
 }
 
@@ -1371,7 +1473,10 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
             int32_t st = -1;
             int irc = sheng_fpc_identify(&gFpc, &matched_fid, &matched, &st);
             if (atomic_load(&_activeSeq) != seq) break;
-            if (irc == 0 && st == 0 && matched == 1) {
+            /* The FPC TA returns a non-zero matched value for one or more matching
+             * templates (a finger enrolled twice can yield matched=2); accept any
+             * non-zero match and resolve the returned FID in the identity catalog. */
+            if (irc == 0 && st == 0 && matched != 0) {
                 (void)sheng_fpc_identify_update(&gFpc, NULL);
                 __block BOOL shouldStop = stopOnSuccess;
                 dispatch_sync(cmdQ, ^{
@@ -1432,8 +1537,8 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
                         unlockedNow = (sheng_fpc_arm_bio_unlock(&gFpc) == 0);
                     uint32_t sks = 0;
                     [self performGetSKSLockStateCommand:uid outState:&sks];
-                    TLOG("match ok uid=%u fid=%u unlock=%d armed=%d sks=0x%x",
-                         uid, matched_fid, forUnlock ? 1 : 0, unlockedNow ? 1 : 0, sks);
+                    TLOG("match ok uid=%u fid=%u matched=%u unlock=%d armed=%d sks=0x%x",
+                         uid, matched_fid, matched, forUnlock ? 1 : 0, unlockedNow ? 1 : 0, sks);
                     NSDictionary *details = @{
                         @"BKMatchDetailLockoutState": @(sks),
                         @"BKMatchDetailUnlocked": @(unlockedNow),
@@ -1448,12 +1553,19 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
                 __block BOOL lockedNow = NO;
                 dispatch_sync(cmdQ, ^{
                     if (atomic_load(&_activeSeq) != seq) { lockedNow = YES; return; }
-                    if (!noBioLockout) {
-                        self->_bioFailCount++;
-                        if (self->_bioFailCount >= 5u) {
-                            self->_bioLockedOut = YES;
-                            [self postGeneralLockoutStateNotification];
+                    BOOL lockedOutNow = NO;
+                    @synchronized (self) {
+                        if (!noBioLockout) {
+                            self->_bioFailCount++;
+                            if (self->_bioFailCount >= 5u) {
+                                self->_bioLockedOut = YES;
+                                lockedOutNow = YES;
+                            }
                         }
+                    }
+                    if (lockedOutNow) {
+                        [self postGeneralLockoutStateNotification];
+                        [self startBioLockoutResetWatch];
                     }
                     self->_lastMatch.time_ms = (uint64_t)([[NSDate date] timeIntervalSince1970] * 1000.0);
                     self->_lastMatch.result = 0u;
@@ -1465,8 +1577,8 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
                         if (self->_currentOp == op) self->_currentOp = nil;
                         [self sendStatusMessage:SHENG_BK_STATUS_FINGER_OFF toClient:client];
                     }
-                    TLOG("match miss uid=%u irc=%d st=%d matched=%u fail=%u locked=%d sks=0x%x",
-                         uid, irc, st, matched, self->_bioFailCount, lockedNow ? 1 : 0, sks);
+                    TLOG("match miss uid=%u irc=%d st=%d matched=%u fid=%u fail=%u locked=%d sks=0x%x",
+                         uid, irc, st, matched, matched_fid, self->_bioFailCount, lockedNow ? 1 : 0, sks);
                     NSDictionary *details = @{
                         @"BKMatchDetailLockoutState": @(sks),
                         @"BKMatchDetailUnlocked": @NO,
@@ -1549,6 +1661,7 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
 - (void)shutdown
 {
     atomic_fetch_add(&_activeSeq, 1);
+    @synchronized (self) { _lockoutWatchActive = NO; }
     _currentOp = nil;
     _extendEnrollOp = nil;
 }
@@ -1561,6 +1674,7 @@ static int sheng_aks_bag_uuid(uint8_t out[16])
     sheng_align_build(_alignBuf, 0, false);
     atomic_store(&_activeSeq, 0);
     _hwQueue = dispatch_queue_create("org.unixnu.sheng.touchid.hw", DISPATCH_QUEUE_SERIAL);
+    _lockoutQueue = dispatch_queue_create("org.unixnu.sheng.touchid.lockout", DISPATCH_QUEUE_SERIAL);
     (void)mkdir(SHENG_TOUCHID_DIR, 0700);
     (void)mkdir(SHENG_TOUCHID_CATACOMB, 0700);
     _shengCatacomb = [BKCatacomb catacombWithDir:@SHENG_TOUCHID_CATACOMB];
