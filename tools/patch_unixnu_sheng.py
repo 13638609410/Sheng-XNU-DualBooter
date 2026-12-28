@@ -187,7 +187,8 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     board_text = storage_patches.patch_board_text(board_text)
     board_text = orientation_sns_patches.patch_board_text(board_text)
     board_text = display_rotation_patches.patch_board_text(board_text)
-    board_text = keybag_patches.patch_board_text(board_text)
+    # Temporarily disabled: aks-user-notfound defaults to 1 on macOS upstream.
+    # board_text = keybag_patches.patch_board_text(board_text)
     root_text = patch_root_layout_text(root_layout_path.read_text())
 
     # Validate the patched TOML before writing either file.
@@ -207,16 +208,8 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     if value is not None and value != data_gib:
         raise PatchError("patched macOS data_gib validation failed")
 
-    # Workflows check out UniXNU next to the UniXNU-sheng device checkout; apply
-    # the AppleKeyStoreState patch there before writing the partition changes.
-    if (unixnu_dir / "drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp").is_file():
-        if lock_patches.main([str(unixnu_dir)]) != 0:
-            raise PatchError("failed to apply fix-lock-state patches")
-    try:
-        lock_patches.apply_device_patch(device_dir)
-        lock_patches.apply_device_power_patch(device_dir)
-    except (lock_patches.PatchError, OSError) as exc:
-        raise PatchError(f"failed to apply fix-lock-state device patches: {exc}") from exc
+    # Temporarily disabled: lock-state patches merged upstream in
+    # AppleKeyStoreState 2405e49b (#13) and UniXNU-sheng 68001ad3 / e3424114.
 
     # Apply the battery-fix patch to the UniXNU-sheng package before any writes.
     if battery_patches.main([str(device_dir)]) != 0:
@@ -226,17 +219,18 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     if camera_led_patches.main([str(device_dir)]) != 0:
         raise PatchError("failed to apply fix-camera-led patches")
 
-    # Apply the camera ISP color/brightness enhancement patch to QcomCamera.
-    if camera_color_patches.main([str(device_dir)]) != 0:
-        raise PatchError("failed to apply fix-camera-color patches")
+    # Temporarily disabled: merged upstream in UniXNU-sheng a55d8ad5 and QcomCamera 8d4d1315 (#1).
+    # if camera_color_patches.main([str(device_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-camera-color patches")
 
     # Apply the kernel ADSP SNS orientation infrastructure patch.
     if orientation_sns_patches.main([str(device_dir)]) != 0:
         raise PatchError("failed to apply fix-orientation-sns patches")
 
-    # Apply the GopFramebuffer runtime rotation capability patch to UniXNU.
-    if display_rotation_patches.main([str(unixnu_dir)]) != 0:
-        raise PatchError("failed to apply fix-display-rotation patches")
+    # Temporarily disabled: driver patch merged upstream in GopFramebuffer #33
+    # (082b3c8d). The board.toml fixups above are still local and remain enabled.
+    # if display_rotation_patches.main([str(unixnu_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-display-rotation patches")
 
     # Apply the LCD display identity compatibility patch to UniXNU.
     if lcd_patches.main([str(unixnu_dir)]) != 0:
@@ -255,38 +249,39 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     if watchdog_patches.main([str(device_dir)]) != 0:
         raise PatchError("failed to apply fix-watchdog-policy patches")
 
-    # Apply the sheng Touch ID daemon, launchd-cache redirect and /arm-io/mesa node patches.
-    if touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)]) != 0:
-        raise PatchError("failed to apply fix-touchid patches")
+    # Temporarily disabled: merged upstream in NativeTouchID efd6177, UniXNU
+    # 2521bdfd (#461), UniXNU-sheng 68e4e530 (#354) and AppleKeyStoreState 2405e49b (#13).
+    # if touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-touchid patches")
 
-    # Apply the per-user AppleKeyStoreState state-semantics patch after lock-state and touchid.
-    if keybag_patches.main([str(unixnu_dir)]) != 0:
-        raise PatchError("failed to apply fix-keybag patches")
-    try:
-        keybag_patches.apply_device_patch(device_dir)
-    except (keybag_patches.PatchError, OSError) as exc:
-        raise PatchError(f"failed to apply fix-keybag device patch: {exc}") from exc
+    # Temporarily disabled: merged upstream in AppleKeyStoreState 2405e49b (#13)
+    # and UniXNU-sheng e3424114.
+    # if keybag_patches.main([str(unixnu_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-keybag patches")
+    # try:
+    #     keybag_patches.apply_device_patch(device_dir)
+    # except (keybag_patches.PatchError, OSError) as exc:
+    #     raise PatchError(f"failed to apply fix-keybag device patch: {exc}") from exc
 
-    # Apply the v1 cross-container APFS volume-group XNU patch to UniXNU.
-    if storage_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)]) != 0:
-        raise PatchError("failed to apply fix-storage-volume-group patches")
+    # Temporarily disabled: merged upstream in UniXNU 44ed3bf2 (#452); the
+    # patch_board_text call above still keeps lp-sip0=4 for local debugging.
+    # if storage_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-storage-volume-group patches")
 
-    # Apply the boot job that restarts PerfPowerServices after keybag unlock.
-    if powerlog_patches.main([str(unixnu_dir)]) != 0:
-        raise PatchError("failed to apply fix-powerlog-after-unlock patches")
+    # Temporarily disabled: merged upstream in UniXNU 44ed3bf2 (#452).
+    # if powerlog_patches.main([str(unixnu_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-powerlog-after-unlock patches")
 
     # Apply the next-boot selector sysctl/bootflag patch to the device package.
     if next_boot_patches.main([str(device_dir)]) != 0:
         raise PatchError("failed to apply fix-next-boot patches")
 
-    # Apply the Wi-Fi scan cache notification patches to the device package
-    # and its Ath12kWifi driver submodule.
-    if location_patches.main([str(device_dir)]) != 0:
-        raise PatchError("failed to apply fix-location patches")
-
-    # Keep WiFi crash recovery from halting the driver's worker on self-cancel.
-    if wifi_recovery_patches.main([str(device_dir)]) != 0:
-        raise PatchError("failed to apply fix-wifi-recovery patches")
+    # Temporarily disabled: merged upstream in UniXNU-sheng a55d8ad5 and
+    # Ath12kWifi 73de387d (#28) / 247804bd (#31).
+    # if location_patches.main([str(device_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-location patches")
+    # if wifi_recovery_patches.main([str(device_dir)]) != 0:
+    #     raise PatchError("failed to apply fix-wifi-recovery patches")
 
     # Check GitHub output format early too.
     report = {

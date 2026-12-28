@@ -13,6 +13,11 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "tools"))
 
+
+def active_code(text: str) -> str:
+    """Return executable lines only, excluding commented-out patch calls."""
+    return "\n".join(line for line in text.splitlines() if not line.lstrip().startswith("#"))
+
 import apply_fix_battery_stats_patches as battery_patches  # noqa: E402
 import apply_fix_watchdog_policy_patches as watchdog_patches  # noqa: E402
 import apply_fix_lock_state_patches as lock_patches  # noqa: E402
@@ -206,27 +211,29 @@ class PatchUnixnuShengTests(unittest.TestCase):
             patch.apply_patch(device, 128)
             self._battery_patch_main.assert_called_once_with([str(device.resolve())])
             self._camera_led_patch_main.assert_called_once_with([str(device.resolve())])
-            self._camera_color_patch_main.assert_called_once_with([str(device.resolve())])
             self._audio_hal_patch_main.assert_called_once_with([str(device.resolve())])
             self._orientation_patch_main.assert_called_once_with([str(device.resolve())])
-            self._display_rotation_patch_main.assert_called_once_with(
-                [str((Path(tmp) / "UniXNU").resolve())]
-            )
             self._lcd_patch_main.assert_called_once_with(
                 [str((Path(tmp) / "UniXNU").resolve())]
             )
             self._lcd_device_patch.assert_called_once_with(device.resolve())
             self._watchdog_patch_main.assert_called_once_with([str(device.resolve())])
-            self._storage_patch_main.assert_called_once_with(
-                [str(device.resolve()), "--unixnu", str((Path(tmp) / "UniXNU").resolve())]
-            )
-            self._powerlog_patch_main.assert_called_once_with([str((Path(tmp) / "UniXNU").resolve())])
             self._next_boot_patch_main.assert_called_once_with([str(device.resolve())])
-            self._location_patch_main.assert_called_once_with([str(device.resolve())])
-            self._keybag_patch_main.assert_called_once_with([str((Path(tmp) / "UniXNU").resolve())])
-            self._keybag_device_patch.assert_called_once_with(device.resolve())
-            self._lock_device_patch.assert_called_once_with(device.resolve())
-            self._lock_power_patch.assert_called_once_with(device.resolve())
+            # Upstream-merged patches are temporarily disabled.
+            for mock_call in (
+                self._camera_color_patch_main,
+                self._display_rotation_patch_main,
+                self._storage_patch_main,
+                self._powerlog_patch_main,
+                self._location_patch_main,
+                self._wifi_recovery_patch_main,
+                self._touchid_patch_main,
+                self._keybag_patch_main,
+                self._keybag_device_patch,
+                self._lock_device_patch,
+                self._lock_power_patch,
+            ):
+                mock_call.assert_not_called()
 
     def test_apply_patch_accepts_custom_unixnu_dir(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
@@ -237,15 +244,13 @@ class PatchUnixnuShengTests(unittest.TestCase):
             (custom / "drivers/AppleKeyStoreState/NativeKeyStoreEvents.cpp").write_text("// test\n")
             with mock.patch.object(lock_patches, "main", return_value=0) as lock_main:
                 patch.apply_patch(device, 128, unixnu_dir=custom)
-                lock_main.assert_called_once_with([str(custom.resolve())])
-            self._storage_patch_main.assert_called_once_with(
-                [str(device.resolve()), "--unixnu", str(custom.resolve())]
-            )
-            self._powerlog_patch_main.assert_called_once_with([str(custom.resolve())])
-            self._display_rotation_patch_main.assert_called_once_with([str(custom.resolve())])
+                lock_main.assert_not_called()
             self._lcd_patch_main.assert_called_once_with([str(custom.resolve())])
             self._lcd_device_patch.assert_called_once_with(device.resolve())
-            self._keybag_patch_main.assert_called_once_with([str(custom.resolve())])
+            self._storage_patch_main.assert_not_called()
+            self._powerlog_patch_main.assert_not_called()
+            self._display_rotation_patch_main.assert_not_called()
+            self._keybag_patch_main.assert_not_called()
 
     def test_rejects_missing_or_duplicate_root_layout_line(self) -> None:
         with self.assertRaises(patch.PatchError):
@@ -283,7 +288,7 @@ class WorkflowAndScriptChecks(unittest.TestCase):
         self.assertIn("tools/patch_unixnu_sheng.py", build)
         self.assertIn("scripts/package.sh", build)
         self.assertIn("tools/build_dualboot_images.py", build)
-        self.assertIn('tools/apply_fix_lock_state_patches.py" "$UNIXNU_PATH"', build)
+        self.assertNotIn("apply_fix_lock_state_patches.py", active_code(build))
         self.assertIn('--unixnu "$UNIXNU_PATH"', build)
         self.assertTrue((ROOT / "scripts/fetch-unixnu-sheng.sh").is_file())
 
@@ -308,14 +313,10 @@ class WorkflowAndScriptChecks(unittest.TestCase):
             self.assertIn(marker, patch_text)
         build = (ROOT / "scripts/build-dualboot.sh").read_text()
         self.assertNotIn('apply_fix_lock_state_patches.py" "$DEVICE"', build)
-        self.assertIn(
-            "lock_patches.main([str(unixnu_dir)])",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
-        )
-        self.assertIn(
-            "lock_patches.apply_device_patch(device_dir)",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
-        )
+        self.assertNotIn("apply_fix_lock_state_patches.py", active_code(build))
+        patch_tool = active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text())
+        self.assertNotIn("lock_patches.main([str(unixnu_dir)])", patch_tool)
+        self.assertNotIn("lock_patches.apply_device_patch(device_dir)", patch_tool)
         device_patch_file = ROOT / "patches/fix-lock-state/unixnu-sheng-aks-caller-uid.patch"
         self.assertTrue(device_patch_file.is_file())
         device_patch_text = device_patch_file.read_text()
@@ -341,9 +342,9 @@ class WorkflowAndScriptChecks(unittest.TestCase):
         ):
             self.assertIn(marker, power_patch_text)
         self.assertIn(Path("package/ShengDisplayStandby.cpp"), lock_patches.DEVICE_POWER_EXPECTED_FILES)
-        self.assertIn(
+        self.assertNotIn(
             "lock_patches.apply_device_power_patch(device_dir)",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
         )
 
         def init_repo(directory: Path, files: dict[str, str]) -> None:
@@ -580,9 +581,13 @@ diff --git a/package/ShengBattery.cpp b/package/ShengBattery.cpp
                 Path("profiles/os/macos-27.3-26C5035r/patches/xnu-12377/macos-owner-volume-group.patch"),
             ),
         )
-        self.assertIn(
+        self.assertNotIn(
             "storage_patches.main([str(device_dir), \"--unixnu\", str(unixnu_dir)])",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
+        )
+        self.assertIn(
+            "storage_patches.patch_board_text(board_text)",
+            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
         )
 
         old_board = ('["os_overrides"."macos-27.3-26C5035r"."payload"."runtime"]\n'
@@ -746,9 +751,9 @@ diff --git a/package/BootReset.c b/package/BootReset.c
         self.assertIn(Path("src/nw_mainline.c"), location_patches.DRIVER_FILES)
         self.assertIn(Path("src/nw_cfg80211_control.c"), location_patches.DRIVER_FILES)
         self.assertIn(Path("include/nw_abi.h"), location_patches.DRIVER_FILES)
-        self.assertIn(
+        self.assertNotIn(
             "location_patches.main([str(device_dir)])",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
         )
 
         def init_repo(directory: Path, files: dict[str, str]) -> None:
@@ -836,9 +841,9 @@ diff --git a/src/nw_mainline.c b/src/nw_mainline.c
             self.assertIn(marker, text)
         self.assertIn(Path("shim/src/lx_rt.c"), wifi_recovery_patches.DRIVER_FILES)
         self.assertIn(Path("tests/runtime_test.c"), wifi_recovery_patches.DRIVER_FILES)
-        self.assertIn(
+        self.assertNotIn(
             "wifi_recovery_patches.main([str(device_dir)])",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
         )
         with tempfile.TemporaryDirectory() as tmp:
             root = Path(tmp)
@@ -892,9 +897,9 @@ diff --git a/shim/src/lx_rt.c b/shim/src/lx_rt.c
         ):
             self.assertIn(marker, text)
         self.assertIn(Path("scripts/build-boot-runtime.py"), powerlog_patches.EXPECTED_FILES)
-        self.assertIn(
+        self.assertNotIn(
             "powerlog_patches.main([str(unixnu_dir)])",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
         )
 
         def init_repo(directory: Path, files: dict[str, str]) -> None:
@@ -1041,9 +1046,9 @@ diff --git a/package/ShengLed.cpp b/package/ShengLed.cpp
             self.assertIn(Path(expected), camera_color_patches.DEVICE_FILES)
         for expected in ("include/QcomCamIsp.h", "src/QcomCamIsp.c", "tests/cam_isp_host.c"):
             self.assertIn(Path(expected), camera_color_patches.DRIVER_FILES)
-        self.assertIn(
+        self.assertNotIn(
             "camera_color_patches.main([str(device_dir)])",
-            (ROOT / "tools/patch_unixnu_sheng.py").read_text(),
+            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
         )
 
         def init_repo(directory: Path, files: dict[str, str]) -> None:
@@ -1144,8 +1149,8 @@ diff --git a/src/QcomCamIsp.c b/src/QcomCamIsp.c
         ):
             self.assertIn(marker, text)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), display_rotation_patches.DRIVER_FILES)
-        patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
-        self.assertIn("display_rotation_patches.main([str(unixnu_dir)])", patch_tool)
+        patch_tool = active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text())
+        self.assertNotIn("display_rotation_patches.main([str(unixnu_dir)])", patch_tool)
         self.assertIn("display_rotation_patches.patch_board_text(board_text)", patch_tool)
         board = """\
 ["adt"."product"."u32"]
@@ -1490,8 +1495,8 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
             "unixnu-macos-addon-libexec.patch",
         ):
             self.assertTrue((ROOT / "patches/fix-touchid" / name).is_file(), name)
-        patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
-        self.assertIn('touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)])', patch_tool)
+        patch_tool = active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text())
+        self.assertNotIn('touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)])', patch_tool)
         boot_patch = (ROOT / "patches/fix-touchid/unixnu-build-boot-runtime-touchid.patch").read_text()
         self.assertIn("fingerprint-libexec", boot_patch)
         self.assertIn("libexec / 'biometrickitd'", boot_patch)
@@ -1626,13 +1631,10 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         device_text = device_patch.read_text()
         self.assertIn("native_aks_per_user_enabled", device_text)
         self.assertIn("native_aks_caller_is_lastatus", device_text)
-        patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
-        self.assertIn("keybag_patches.main([str(unixnu_dir)])", patch_tool)
-        self.assertIn("keybag_patches.apply_device_patch(device_dir)", patch_tool)
-        self.assertLess(
-            patch_tool.index('touchid_patches.main([str(device_dir), "--unixnu", str(unixnu_dir)])'),
-            patch_tool.index("keybag_patches.main([str(unixnu_dir)])"),
-        )
+        patch_tool = active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text())
+        self.assertNotIn("keybag_patches.main([str(unixnu_dir)])", patch_tool)
+        self.assertNotIn("keybag_patches.apply_device_patch(device_dir)", patch_tool)
+        self.assertNotIn("keybag_patches.patch_board_text(board_text)", patch_tool)
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
             repo.mkdir()
