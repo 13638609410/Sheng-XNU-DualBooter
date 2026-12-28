@@ -1378,6 +1378,8 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         self.assertIn("matched != 0", biometricd_source)
         self.assertIn("startBioLockoutResetWatch", biometricd_source)
         self.assertIn("pollBioLockoutReset", biometricd_source)
+        self.assertIn("CGDisplayIsAsleep", biometricd_source)
+        self.assertIn("display_asleep=1", biometricd_source)
         extract_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-extract-firmware-touchid.patch").read_text()
         self.assertIn("fingerprint_tas_ready", extract_patch)
         self.assertIn("NON-HLOS.bin", extract_patch)
@@ -1390,6 +1392,7 @@ diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
         builder_patch = (ROOT / "patches/fix-touchid/unixnu-sheng-build-fingerprint-app-touchid.patch").read_text()
         self.assertIn("sheng-biometricd", builder_patch)
         self.assertIn("'-framework','BiometricSupport'", builder_patch.replace('"', "'"))
+        self.assertIn("'-framework','CoreGraphics'", builder_patch.replace('"', "'"))
         libexec_patch = (ROOT / "patches/fix-touchid/unixnu-macos-addon-libexec.patch").read_text()
         self.assertIn('/private/var/ngpu/libexec", "/usr/libexec"', libexec_patch)
 
