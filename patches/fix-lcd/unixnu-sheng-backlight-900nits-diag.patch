@@ -132,10 +132,10 @@ diff --git a/package/AppleARMBacklight.cpp b/package/AppleARMBacklight.cpp
          }
 +        const uint32_t rawReq = nitsValue ? nitsValue->unsigned32BitValue()
 +                                          : brightnessValue ? brightnessValue->unsigned32BitValue() : 0u;
-+        native_backlight_req_total[0]++;
-+        if ((reqMask & 3u) == 1u) native_backlight_req_total[1]++;
-+        else if ((reqMask & 3u) == 2u) native_backlight_req_total[2]++;
-+        else if ((reqMask & 3u) == 3u) native_backlight_req_total[3]++;
++        __atomic_fetch_add(&native_backlight_req_total[0], 1u, __ATOMIC_RELAXED);
++        if ((reqMask & 3u) == 1u) __atomic_fetch_add(&native_backlight_req_total[1], 1u, __ATOMIC_RELAXED);
++        else if ((reqMask & 3u) == 2u) __atomic_fetch_add(&native_backlight_req_total[2], 1u, __ATOMIC_RELAXED);
++        else if ((reqMask & 3u) == 3u) __atomic_fetch_add(&native_backlight_req_total[3], 1u, __ATOMIC_RELAXED);
 +        if (goal > level + 128u || level > goal + 128u) {
 +            const uint32_t seq = __atomic_fetch_add(&native_backlight_jump_seq, 1u, __ATOMIC_RELAXED);
 +            const uint32_t slot = seq & 7u;
@@ -148,7 +148,7 @@ diff --git a/package/AppleARMBacklight.cpp b/package/AppleARMBacklight.cpp
 +            native_backlight_jump_log[slot][2] = goal;
 +            native_backlight_jump_log[slot][3] = level;
 +            native_backlight_jump_log[slot][4] = (uint32_t)pid;
-+            native_backlight_jump_log[slot][5] = seq | 0x80000000u;
++            native_backlight_jump_log[slot][5] = seq;
 +            memcpy((char *)native_backlight_jump_name[slot], name, sizeof(name));
 +        }
          bump(1);
@@ -170,7 +170,7 @@ diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c
  extern int sheng_display_standby_diag_row(unsigned idx, char *buf, size_t cap) __attribute__((weak_import));
  extern size_t native_ufs_stats_text(char *buf, size_t cap) __attribute__((weak_import));
  extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
-@@ -1578,6 +1584,27 @@
+@@ -1621,6 +1627,27 @@
      const volatile uint32_t *be = native_backlight_bl_en;
      DD_PUT(f_blen, be[0], be[1], be[2], be[3], be[4], be[5]);
    }
