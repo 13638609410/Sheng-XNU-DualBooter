@@ -1292,17 +1292,17 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         for marker in (
             "diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp",
             "diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c",
-            "diff --git a/package/ShengDisplayStandby.cpp b/package/ShengDisplayStandby.cpp",
             "kDsiTimingDb          = 0x01e8u",
             "dpu9SwitchRefreshLocked",
             "st.io.wrMdp(st.io.cookie, base + kIntfVsyncPeriod, targetVtotal * htotal)",
             "native_dpu9_refresh_diag",
             "targetVtotal * htotal",
             "[dpu9 refresh] attempts=",
-            "sheng_display_standby_panel_refresh_resync",
-            "dcs=%u/%u/%u",
         ):
             self.assertIn(marker, refresh_text)
+        self.assertNotIn("package/ShengDisplayStandby.cpp", refresh_text)
+        self.assertNotIn("panel_refresh_resync", refresh_text)
+        self.assertNotIn("dcs=%u/%u/%u", refresh_text)
         power_wake_patch = ROOT / "patches/fix-lcd/unixnu-sheng-power-wake-display.patch"
         self.assertTrue(power_wake_patch.is_file(), power_wake_patch)
         power_wake_text = power_wake_patch.read_text()
@@ -1317,12 +1317,12 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             self.assertIn(marker, power_wake_text)
         board = """\
 ["os_overrides"."macos-27.3-26C5035r"."payload"]
-"kernel_args" = ["dpu-scanout=2", "orient=1"]
+"kernel_args" = ["dpu-scanout=2", "orient=1", "ca-triple-buffer=1"]
 """
         patched_board = lcd_patches.patch_board_text(board)
         self.assertEqual(
             tomllib.loads(patched_board)["os_overrides"]["macos-27.3-26C5035r"]["payload"]["kernel_args"],
-            ["dpu-scanout=2", "orient=1", "dpu-layers=1"],
+            ["dpu-scanout=2", "orient=1", "ca-triple-buffer=0", "dpu-layers=1", "gop-timed-present=0"],
         )
         self.assertEqual(lcd_patches.patch_board_text(patched_board), patched_board)
         self.assertEqual(lcd_patches.patch_board_text(BOARD_TOML), BOARD_TOML)
@@ -1333,7 +1333,6 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/ShengDpu9Backend.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_REFRESH_FILES)
-        self.assertIn(Path("package/ShengDisplayStandby.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/ButtonProbe.cpp"), lcd_patches.DEVICE_POWER_WAKE_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn("lcd_patches.main([str(unixnu_dir)])", patch_tool)
