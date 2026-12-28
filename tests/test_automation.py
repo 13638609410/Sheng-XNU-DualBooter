@@ -114,6 +114,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
         lcd_backlight_patcher = mock.patch.object(lcd_patches, "apply_device_backlight_patch", return_value="applied")
         self._lcd_backlight_patch = lcd_backlight_patcher.start()
         self.addCleanup(lcd_backlight_patcher.stop)
+        lcd_refresh_patcher = mock.patch.object(lcd_patches, "apply_device_refresh_patch", return_value="applied")
+        self._lcd_refresh_patch = lcd_refresh_patcher.start()
+        self.addCleanup(lcd_refresh_patcher.stop)
         watchdog_patcher = mock.patch.object(watchdog_patches, "main", return_value=0)
         self._watchdog_patch_main = watchdog_patcher.start()
         self.addCleanup(watchdog_patcher.stop)
@@ -217,6 +220,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
                 [str((Path(tmp) / "UniXNU").resolve())]
             )
             self._lcd_device_patch.assert_called_once_with(device.resolve())
+            self._lcd_refresh_patch.assert_called_once_with(device.resolve())
             self._watchdog_patch_main.assert_called_once_with([str(device.resolve())])
             self._next_boot_patch_main.assert_called_once_with([str(device.resolve())])
             # Upstream-merged patches are temporarily disabled.
@@ -247,6 +251,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
                 lock_main.assert_not_called()
             self._lcd_patch_main.assert_called_once_with([str(custom.resolve())])
             self._lcd_device_patch.assert_called_once_with(device.resolve())
+            self._lcd_refresh_patch.assert_called_once_with(device.resolve())
             self._storage_patch_main.assert_not_called()
             self._powerlog_patch_main.assert_not_called()
             self._display_rotation_patch_main.assert_not_called()
@@ -1276,15 +1281,32 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "[backlight req] total=",
         ):
             self.assertIn(marker, backlight_text)
+        refresh_patch = ROOT / "patches/fix-lcd/unixnu-sheng-dpu9-refresh.patch"
+        self.assertTrue(refresh_patch.is_file(), refresh_patch)
+        refresh_text = refresh_patch.read_text()
+        for marker in (
+            "diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp",
+            "diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c",
+            "kDsiTimingDb          = 0x01e8u",
+            "kIntfConfig2Dynamic",
+            "dpu9SwitchRefreshLocked",
+            "native_dpu9_refresh_diag",
+            "targetVtotal * htotal",
+            "[dpu9 refresh] attempts=",
+        ):
+            self.assertIn(marker, refresh_text)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
         self.assertIn(Path("scripts/build-boot-runtime.py"), lcd_patches.RUNTIME_FILES)
         self.assertIn(Path("package/GpuPowerProbe.cpp"), lcd_patches.DEVICE_FILES)
         self.assertIn(Path("package/AppleARMBacklight.cpp"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_BACKLIGHT_FILES)
+        self.assertIn(Path("package/ShengDpu9Backend.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
+        self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_REFRESH_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn("lcd_patches.main([str(unixnu_dir)])", patch_tool)
         self.assertIn("lcd_patches.apply_device_patch(device_dir)", patch_tool)
         self.assertIn("lcd_patches.apply_device_backlight_patch(device_dir)", patch_tool)
+        self.assertIn("lcd_patches.apply_device_refresh_patch(device_dir)", patch_tool)
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"

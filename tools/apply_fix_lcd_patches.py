@@ -24,10 +24,12 @@ DRIVER_IDENTITY_REFRESH_PATCH = PATCH_DIR / "gopframebuffer-lcd-identity-refresh
 RUNTIME_PATCH = PATCH_DIR / "unixnu-lcd-display-override.patch"
 DEVICE_PATCH = PATCH_DIR / "unixnu-sheng-sgx-device-type.patch"
 DEVICE_BACKLIGHT_PATCH = PATCH_DIR / "unixnu-sheng-backlight-900nits-diag.patch"
+DEVICE_REFRESH_PATCH = PATCH_DIR / "unixnu-sheng-dpu9-refresh.patch"
 DRIVER_FILES = (Path("NativeLegacyDisplay.cpp"),)
 RUNTIME_FILES = (Path("scripts/build-boot-runtime.py"),)
 DEVICE_FILES = (Path("package/GpuPowerProbe.cpp"),)
 DEVICE_BACKLIGHT_FILES = (Path("package/AppleARMBacklight.cpp"), Path("package/BootDiagExport.c"))
+DEVICE_REFRESH_FILES = (Path("package/ShengDpu9Backend.cpp"), Path("package/BootDiagExport.c"))
 
 
 class PatchError(RuntimeError):
@@ -84,6 +86,10 @@ def apply_device_patch(sheng: Path) -> str:
 
 def apply_device_backlight_patch(sheng: Path) -> str:
     return apply_patch(sheng.resolve(), DEVICE_BACKLIGHT_PATCH, DEVICE_BACKLIGHT_FILES)
+
+
+def apply_device_refresh_patch(sheng: Path) -> str:
+    return apply_patch(sheng.resolve(), DEVICE_REFRESH_PATCH, DEVICE_REFRESH_FILES)
 
 
 def main(argv: list[str] | None = None) -> int:
