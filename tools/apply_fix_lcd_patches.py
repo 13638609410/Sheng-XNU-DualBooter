@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Apply the macOS display identity compatibility patch for sheng's built-in LCD.
+"""Apply the macOS built-in LCD visibility patches for sheng.
 
 UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp presents an accepted
 metaclass name (IOMobileFramebufferShim/AppleCLCD2/AppleCLCD) above the existing
-NativeLegacyDisplay class so System Information enumerates the built-in display.
-No original IOMobileFramebufferLegacy or IOService conformance is removed.
+NativeLegacyDisplay class so System Information can identify the built-in
+display. No original IOMobileFramebufferLegacy or IOService conformance is
+removed. UniXNU-sheng/package/GpuPowerProbe.cpp marks the published sgx service
+with device_type "sgx" so SPDisplaysReporter runs its display scan.
 """
 from __future__ import annotations
 
@@ -16,7 +18,9 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PATCH_DIR = ROOT / "patches/fix-lcd"
 DRIVER_PATCH = PATCH_DIR / "gopframebuffer-macos-display-identity.patch"
+DEVICE_PATCH = PATCH_DIR / "unixnu-sheng-sgx-device-type.patch"
 DRIVER_FILES = (Path("NativeLegacyDisplay.cpp"),)
+DEVICE_FILES = (Path("package/GpuPowerProbe.cpp"),)
 
 
 class PatchError(RuntimeError):
@@ -60,6 +64,10 @@ def apply_patch(repo: Path, patch: Path, expected_files: tuple[Path, ...]) -> st
 def apply_all(unixnu: Path) -> list[tuple[str, str]]:
     driver = unixnu.resolve() / "drivers/GopFramebuffer"
     return [("gopframebuffer", apply_patch(driver, DRIVER_PATCH, DRIVER_FILES))]
+
+
+def apply_device_patch(sheng: Path) -> str:
+    return apply_patch(sheng.resolve(), DEVICE_PATCH, DEVICE_FILES)
 
 
 def main(argv: list[str] | None = None) -> int:

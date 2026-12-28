@@ -241,6 +241,10 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     # Apply the LCD display identity compatibility patch to UniXNU.
     if lcd_patches.main([str(unixnu_dir)]) != 0:
         raise PatchError("failed to apply fix-lcd patches")
+    try:
+        lcd_patches.apply_device_patch(device_dir)
+    except (lcd_patches.PatchError, OSError) as exc:
+        raise PatchError(f"failed to apply fix-lcd device patch: {exc}")
 
     # Apply the split Speaker/Microphone audio HAL patch to the device package.
     if audio_hal_patches.main([str(device_dir)]) != 0:

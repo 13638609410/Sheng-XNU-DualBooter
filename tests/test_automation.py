@@ -103,6 +103,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
         lcd_patcher = mock.patch.object(lcd_patches, "main", return_value=0)
         self._lcd_patch_main = lcd_patcher.start()
         self.addCleanup(lcd_patcher.stop)
+        lcd_device_patcher = mock.patch.object(lcd_patches, "apply_device_patch", return_value="applied")
+        self._lcd_device_patch = lcd_device_patcher.start()
+        self.addCleanup(lcd_device_patcher.stop)
         watchdog_patcher = mock.patch.object(watchdog_patches, "main", return_value=0)
         self._watchdog_patch_main = watchdog_patcher.start()
         self.addCleanup(watchdog_patcher.stop)
@@ -209,6 +212,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
             self._lcd_patch_main.assert_called_once_with(
                 [str((Path(tmp) / "UniXNU").resolve())]
             )
+            self._lcd_device_patch.assert_called_once_with(device.resolve())
             self._watchdog_patch_main.assert_called_once_with([str(device.resolve())])
             self._storage_patch_main.assert_called_once_with(
                 [str(device.resolve()), "--unixnu", str((Path(tmp) / "UniXNU").resolve())]
@@ -237,6 +241,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
             self._powerlog_patch_main.assert_called_once_with([str(custom.resolve())])
             self._display_rotation_patch_main.assert_called_once_with([str(custom.resolve())])
             self._lcd_patch_main.assert_called_once_with([str(custom.resolve())])
+            self._lcd_device_patch.assert_called_once_with(device.resolve())
             self._keybag_patch_main.assert_called_once_with([str(custom.resolve())])
 
     def test_rejects_missing_or_duplicate_root_layout_line(self) -> None:
@@ -1205,9 +1210,20 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "NativeLegacyDisplay::getMetaClass() const",
         ):
             self.assertIn(marker, text)
+        device_patch = ROOT / "patches/fix-lcd/unixnu-sheng-sgx-device-type.patch"
+        self.assertTrue(device_patch.is_file(), device_patch)
+        device_text = device_patch.read_text()
+        for marker in (
+            "diff --git a/package/GpuPowerProbe.cpp b/package/GpuPowerProbe.cpp",
+            "SPDisplaysReporter skips its display scan without it",
+            'gpuNode->setProperty("device_type", "sgx");',
+        ):
+            self.assertIn(marker, device_text)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
+        self.assertIn(Path("package/GpuPowerProbe.cpp"), lcd_patches.DEVICE_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn("lcd_patches.main([str(unixnu_dir)])", patch_tool)
+        self.assertIn("lcd_patches.apply_device_patch(device_dir)", patch_tool)
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"
@@ -1237,6 +1253,32 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             self.assertEqual((repo / "NativeLegacyDisplay.cpp").read_text(), "line1\nline2-patched\n")
             with self.assertRaises(lcd_patches.PatchError):
                 lcd_patches.apply_patch(repo, mini, (Path("Missing.cpp"),))
+
+            device_repo = Path(tmp) / "device-repo"
+            (device_repo / "package").mkdir(parents=True)
+            (device_repo / "package/GpuPowerProbe.cpp").write_text(
+                """\
+    IOService *attachParent = native_adreno_published_service ? native_adreno_published_service() : nullptr;
+    if (!attachParent) attachParent = IOService::getPlatform();
+#if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
+    // System Information lists the GPU that is the first child of a service named "sgx", by these two properties. The node carries no
+    // device_type "sgx": with it the report names Apple as the vendor and the chip as the GPU.
+    accelerator->setProperty("model", "Adreno 740");
+    accelerator->setProperty("gpu-core-count", 6, 32);   // shader processors
+    IOService *gpuNode = new IOService;
+    if (gpuNode && gpuNode->init()) {
+        gpuNode->setName("sgx");
+        if (gpuNode->attach(attachParent)) attachParent = gpuNode;
+    }
+    const bool gpuNodeUp = attachParent == gpuNode;
+    OSSafeReleaseNULL(gpuNode);   // the registry holds it
+#endif
+"""
+            )
+            subprocess.run(["git", "-C", str(device_repo), "init", "-q"], check=True)
+            self.assertEqual(lcd_patches.apply_device_patch(device_repo), "applied")
+            self.assertEqual(lcd_patches.apply_device_patch(device_repo), "already applied")
+            self.assertIn('gpuNode->setProperty("device_type", "sgx");', (device_repo / "package/GpuPowerProbe.cpp").read_text())
 
     def test_audio_hal_split_patch_wired_and_applies_idempotently(self) -> None:
         patch_file = ROOT / "patches/fix-audio-hal-split/unixnu-sheng-audio-hal-split-devices.patch"
