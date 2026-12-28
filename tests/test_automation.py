@@ -1315,6 +1315,17 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "lockScreenPowerSleep || powerKeyWakesDisplay",
         ):
             self.assertIn(marker, power_wake_text)
+        board = """\
+["os_overrides"."macos-27.3-26C5035r"."payload"]
+"kernel_args" = ["dpu-scanout=2", "orient=1"]
+"""
+        patched_board = lcd_patches.patch_board_text(board)
+        self.assertEqual(
+            tomllib.loads(patched_board)["os_overrides"]["macos-27.3-26C5035r"]["payload"]["kernel_args"],
+            ["dpu-scanout=2", "orient=1", "dpu-layers=1"],
+        )
+        self.assertEqual(lcd_patches.patch_board_text(patched_board), patched_board)
+        self.assertEqual(lcd_patches.patch_board_text(BOARD_TOML), BOARD_TOML)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
         self.assertIn(Path("scripts/build-boot-runtime.py"), lcd_patches.RUNTIME_FILES)
         self.assertIn(Path("package/GpuPowerProbe.cpp"), lcd_patches.DEVICE_FILES)
@@ -1330,6 +1341,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         self.assertIn("lcd_patches.apply_device_backlight_patch(device_dir)", patch_tool)
         self.assertIn("lcd_patches.apply_device_refresh_patch(device_dir)", patch_tool)
         self.assertIn("lcd_patches.apply_device_power_wake_patch(device_dir)", patch_tool)
+        self.assertIn("lcd_patches.patch_board_text(board_text)", patch_tool)
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"

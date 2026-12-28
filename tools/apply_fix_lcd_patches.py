@@ -14,8 +14,10 @@ from __future__ import annotations
 
 import argparse
 from pathlib import Path
+import re
 import subprocess
 import sys
+import tomllib
 
 ROOT = Path(__file__).resolve().parents[1]
 PATCH_DIR = ROOT / "patches/fix-lcd"
@@ -36,6 +38,8 @@ DEVICE_REFRESH_FILES = (
     Path("package/ShengDisplayStandby.cpp"),
 )
 DEVICE_POWER_WAKE_FILES = (Path("package/ButtonProbe.cpp"),)
+TARGET_PAYLOAD_SECTION = "os_overrides.macos-27.3-26C5035r.payload"
+MULTILAYER_DISABLE_ARG = "dpu-layers=1"
 
 
 class PatchError(RuntimeError):
@@ -74,6 +78,66 @@ def apply_patch(repo: Path, patch: Path, expected_files: tuple[Path, ...]) -> st
     raise PatchError(
         f"patch does not apply cleanly to {repo}: {patch}\n{check.stderr.strip()}"
     )
+
+
+def _section_name(header: str) -> str:
+    return "".join(header.replace('"', "").split())
+
+
+def patch_board_text(text: str) -> str:
+    """Disable DPU multi-layer scanout on macOS with dpu-layers=1.
+
+    With multi-layer active, QuartzCore moves the cursor on layer 1 and the
+    desktop on layer 0; fast pointer movement then leaves the desktop updates
+    far behind (window drag around 1 fps) while the cursor stays smooth.
+    The single-layer path composites both into one full-frame swap and was
+    previously smooth. Boards without the macOS kernel_args list (minimal
+    unit-test fixtures) are left unchanged.
+    """
+    lines = text.splitlines(keepends=True)
+    out: list[str] = []
+    section = ""
+    found = 0
+    changed = False
+    for raw in lines:
+        newline = "\n" if raw.endswith("\n") else ""
+        body = raw[:-1] if raw.endswith("\n") else raw
+        stripped = body.strip()
+        if stripped.startswith("[") and stripped.endswith("]"):
+            section = _section_name(stripped[1:-1])
+        elif section == TARGET_PAYLOAD_SECTION:
+            match = re.match(r'^(\s*"?kernel_args"?\s*=\s*\[)(.*)(\].*)$', body)
+            if match:
+                found += 1
+                if found > 1:
+                    raise PatchError("board.toml: duplicate macOS payload kernel_args")
+                content = match.group(2)
+                if f'"{MULTILAYER_DISABLE_ARG}"' not in content:
+                    trimmed = content.rstrip()
+                    if trimmed.strip():
+                        body = match.group(1) + trimmed + f', "{MULTILAYER_DISABLE_ARG}"' + match.group(3)
+                    else:
+                        body = match.group(1) + f'"{MULTILAYER_DISABLE_ARG}"' + match.group(3)
+                    changed = True
+        out.append(body + newline)
+    if not changed:
+        return text
+    patched = "".join(out)
+    try:
+        parsed = tomllib.loads(patched)
+    except tomllib.TOMLDecodeError as exc:
+        raise PatchError(f"board.toml is not valid TOML after dpu-layers=1 patch: {exc}") from exc
+    kernel_args = (
+        parsed.get("os_overrides", {})
+        .get("macos-27.3-26C5035r", {})
+        .get("payload", {})
+        .get("kernel_args", [])
+    )
+    if MULTILAYER_DISABLE_ARG not in kernel_args:
+        raise PatchError("board.toml dpu-layers=1 validation failed")
+    if len(" ".join(kernel_args)) >= 1000:
+        raise PatchError("board.toml macOS kernel_args exceed the 1000-byte limit")
+    return patched
 
 
 def apply_all(unixnu: Path) -> list[tuple[str, str]]:
