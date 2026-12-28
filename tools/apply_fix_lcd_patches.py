@@ -40,8 +40,6 @@ DEVICE_POWER_WAKE_FILES = (Path("package/ButtonProbe.cpp"),)
 TARGET_PAYLOAD_SECTION = "os_overrides.macos-27.3-26C5035r.payload"
 DISPLAY_BOOT_ARGS = (
     ("dpu-layers", "1"),      # single-layer direct scanout: avoids multi-layer cursor-update lag
-    ("ca-triple-buffer", "0"),  # no CA_FORCE_TRIPLE_BUFFERED_LATENCY extra frame delay
-    ("gop-timed-present", "0"),  # flip as soon as latched instead of waiting for requested time
 )
 
 
@@ -88,13 +86,14 @@ def _section_name(header: str) -> str:
 
 
 def patch_board_text(text: str) -> str:
-    """Set the macOS display/presentation boot arguments for smooth low-latency output.
+    """Disable DPU multi-layer scanout on macOS with dpu-layers=1.
 
-    Multi-layer scanout is disabled (dpu-layers=1) because its cursor-plane
-    updates made fast window drags lag badly; CA triple-buffered latency and
-    the driver's requested-time present gate are disabled as well so 60 Hz
-    output is not delayed by extra frames. Boards without the macOS
-    kernel_args list (minimal unit-test fixtures) are left unchanged.
+    With multi-layer active, QuartzCore moves the cursor on layer 1 and the
+    desktop on layer 0; fast pointer movement then leaves the desktop updates
+    far behind (window drag around 1 fps) while the cursor stays smooth.
+    The single-layer path composites both into one full-frame swap and was
+    previously smooth. Boards without the macOS kernel_args list (minimal
+    unit-test fixtures) are left unchanged.
     """
     lines = text.splitlines(keepends=True)
     out: list[str] = []

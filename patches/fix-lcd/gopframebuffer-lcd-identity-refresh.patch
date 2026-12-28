@@ -1,7 +1,8 @@
 diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
+index e658f1c..190fb5d 100644
 --- a/NativeLegacyDisplay.cpp
 +++ b/NativeLegacyDisplay.cpp
-@@ -569,8 +569,26 @@
+@@ -569,8 +569,32 @@ extern "C" OSObject *native_legacy_ioav_color(uint32_t standardType,uint32_t dep
  // copyProperties reads all three, hasValidScore tests the byte, 26C5035r).
  static constexpr unsigned kIOAVElementID=16,kIOAVElementScore=24;
  static constexpr uint64_t kDisplayColorID=100,kDisplayTimingID=1000;
@@ -13,10 +14,16 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
 +static constexpr const char *kDisplayManufacturerID="XMI";
 +static constexpr const char *kDisplayProductName="Color LCD";
 +struct DisplayTimingMode { uint32_t hz,hfp,hsync,hbp,vfp,vsync,vbp; };
-+// The panel's two modes that share its boot clock: 120 Hz and 60 Hz differ only in the vertical front porch.
++// The panel's modes share one compressed link clock; they differ in the horizontal and vertical front porches.
++// 120 Hz stays first as the preferred boot mode.
 +static constexpr DisplayTimingMode kDisplayTimingModes[]={
 +    {120,392,4,92,26,2,138},
 +    {60,392,4,92,2224,2,138},
++    {144,142,4,92,26,2,138},
++    {90,894,4,92,26,2,138},
++    {50,894,4,92,1784,2,138},
++    {48,894,4,92,1949,2,138},
++    {30,894,4,92,4422,2,138},
 +};
 +static constexpr unsigned kDisplayTimingCount=sizeof(kDisplayTimingModes)/sizeof(kDisplayTimingModes[0]);
  #endif
@@ -28,7 +35,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
  extern "C" volatile uint64_t native_legacy_relbuf_notified=0;
  extern "C" volatile uint64_t native_legacy_latchup_broken=0;
  extern "C" IOReturn native_legacy_relbuf_notify(void *display,uint32_t swapID,uint64_t time1,uint64_t time2);
-@@ -705,6 +723,9 @@
+@@ -705,6 +729,9 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
      IOMemoryMap *bootMapping=nullptr;
      void *shadow=nullptr;uint64_t shadowBytes=0;bool shadowValid=false;
      bool primary=false;
@@ -38,7 +45,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
      bool logicalPM=false;
      bool transferred=false;
      // Every request the validator accepted and the family has not retired yet. A client may submit swap N+1 while swap N is still on the GPU
-@@ -824,6 +845,11 @@
+@@ -824,6 +851,11 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
      uint64_t latchCoarseSleeps=0,latchFinePolls=0,latchCoarseOvershoots=0;
      unsigned vsyncHz=0;
      bool vsyncArmed=false,gopVsyncPll=false,gopLatch2Stage=false,latchCoarseWake=false;
@@ -50,7 +57,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
      // Direct scanout state, used on the work loop only. DPU 9.2 inside the MDP block (0xae01000): VIG 0 and 1 at 0x4000 and 0x6000 (source
      // address 0 at +0x14, stride 0 at +0x24; VIG 1 takes the right half through its own source x), CTL 0 at 0x15000 (flush at +0x18, VIG 0
      // and 1 are bits 0 and 1). i562: a flush of the two pipes latched within 5.4 ms with no start (the panel refreshes by itself).
-@@ -1490,7 +1516,7 @@
+@@ -1490,7 +1522,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
              const bool startReady=!panelPowerOff && !standbyRequested && !systemSleepingNow() && !physOff &&
                                    (!&sheng_display_standby_mmio_ready || sheng_display_standby_mmio_ready());
              uint32_t w=0,h=0;getDisplayDimensions(&w,&h);
@@ -59,7 +66,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
                  backendActive=true;
              }
          }
-@@ -2738,7 +2764,7 @@
+@@ -2738,7 +2770,7 @@ class NativeLegacyDisplay : public IOMobileFramebufferLegacy {
          if(timedKickDeferred){timedKickDeferred=false;kickSwapQueue();}
      }
      void startVsync() {
@@ -68,7 +75,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          if(!hz || hz>240 || !primary || !bootMapping || vsyncTimer)return;
          IOWorkLoop *loop=getWorkLoop();
          if(!loop)return;
-@@ -4462,9 +4488,9 @@
+@@ -4462,9 +4494,9 @@ public:
          unsigned enabled=1;PE_parse_boot_argn("offline-legacy-register",&enabled,sizeof(enabled));
          if(enabled!=1)native_legacy_backend_guard(84,this,__builtin_return_address(0));
          // Nothing in the family publishes IOMFBDisplayRefresh (its platform subclass does), and without it the render server keeps its own
@@ -81,7 +88,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          {
              unsigned blCtrl=1;PE_parse_boot_argn("backlight-control",&blCtrl,sizeof(blCtrl));
              if(blCtrl!=0)setProperty("NativeSandboxGrantProcess","backboardd,WindowServer,corebrightnessd");
-@@ -4486,8 +4512,8 @@
+@@ -4486,8 +4518,8 @@ public:
      // variable refresh, so vsync-fixed=1 reports the maximum interval equal to the minimum: one fixed rate.
      bool getRefreshAttributes(uint64_t *words,bool fixed) override {
          if(!IOMobileFramebufferLegacy::getRefreshAttributes(words,fixed) || !words)return false;
@@ -92,7 +99,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          unsigned locked=1;PE_parse_boot_argn("vsync-fixed",&locked,sizeof(locked));
          const uint64_t interval=(1ull<<32)/hz;
          uint64_t machTime=0;nanoseconds_to_absolutetime(interval*1000000000ull>>32,&machTime);
-@@ -5943,38 +5969,50 @@
+@@ -5943,38 +5975,50 @@ public:
      static bool putPoint(OSDictionary *d,const char *key,uint32_t x,uint32_t y) {
          OSDictionary *v=point(x,y);bool ok=v && d->setObject(key,v);OSSafeReleaseNULL(v);return ok;
      }
@@ -102,7 +109,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
 -    // tick (vsync=, 60 by default). What is derived: the blanking, from the CVT reduced-blanking rule for that size (a GOP display
 -    // has no timing generator), and the pixel clock from it. The color element is 8-bit RGB SDR with sRGB chromaticities. The
 -    // physical size comes only from the provider's dot pitch; without one it is left out, as no panel size is known here.
-+    // The display as macOS reads it: one color element, two timing elements (120 Hz preferred, 60 Hz), the display identity,
++    // The display as macOS reads it: one color element, seven timing elements (120 Hz preferred), the display identity,
 +    // the transport and the source and scaling limits. The timings are the panel's own modes; their active size is the GOP mode
 +    // this backend scans out. The color element is 8-bit RGB SDR with sRGB chromaticities.
      bool publishDisplayAttributes(uint32_t width,uint32_t height) {
@@ -168,7 +175,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
              if(!putPoint(chromaticity,"Red",41943,21627) || !putPoint(chromaticity,"Green",19661,39322) ||
                 !putPoint(chromaticity,"Blue",9830,3932) || !putNumber(white,"Gamma",144179))break;
              if(!attributes->setObject("SupportsPQEOTF",kOSBooleanFalse) || !attributes->setObject("ProductAttributes",product) ||
-@@ -5999,7 +6037,7 @@
+@@ -5999,7 +6043,7 @@ public:
              // Without these, SLSSetDisplayRotation switches the display to an unsupported rotated mode,
              // swap validation rejects the new dimensions and the panel falls back to the boot framebuffer.
              done=setProperty("DisplayAttributes",attributes) && setProperty("Transport",transport) && setProperty("ColorElements",colors) &&
@@ -177,7 +184,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
                   setDigitalOutMode(kDisplayColorID,kDisplayTimingID)==kIOReturnSuccess &&
                   setProperty("IOMFBMaxSrcPixels",source) && setProperty("IOMFBScalingLimits",scaling) &&
                   setProperty("IOMFBSupportsRotation",kOSBooleanFalse) && setProperty("SupportsRotation",kOSBooleanFalse) &&
-@@ -6007,7 +6045,7 @@
+@@ -6007,7 +6051,7 @@ public:
          } while(false);
          OSSafeReleaseNULL(attributes);OSSafeReleaseNULL(product);OSSafeReleaseNULL(chromaticity);OSSafeReleaseNULL(white);
          OSSafeReleaseNULL(transport);OSSafeReleaseNULL(source);OSSafeReleaseNULL(scaling);OSSafeReleaseNULL(colors);
@@ -186,7 +193,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          return done;
      }
      // The display's container identifier, as macOS ties a touch screen to its display: WindowServer (WSHIDDisplayEventListener) takes
-@@ -6040,9 +6078,11 @@
+@@ -6040,9 +6084,11 @@ public:
          uint8_t edid[256]={};
          static const uint8_t header[8]={0x00,0xff,0xff,0xff,0xff,0xff,0xff,0x00};
          memcpy(edid,header,8);
@@ -201,7 +208,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          edid[20]=0xa0;                         // digital, 8 bits per color
          uint32_t pitch=0;
          uint32_t widthMm=0,heightMm=0;
-@@ -6064,7 +6104,7 @@
+@@ -6064,7 +6110,7 @@ public:
          d[8]=(uint8_t)hFront;d[9]=(uint8_t)hSync;d[10]=(uint8_t)((vFront&0xf)<<4|(vSync&0xf));d[11]=0;
          d[12]=(uint8_t)widthMm;d[13]=(uint8_t)heightMm;d[14]=(uint8_t)(((widthMm>>8)&0xf)<<4|((heightMm>>8)&0xf));
          d[17]=0x1a;                            // digital separate sync, h- v+ (CVT reduced blanking)
@@ -210,7 +217,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          memcpy(edid+72,name,18);
          for(unsigned at=90;at<126;at+=18)edid[at+3]=0x10;   // dummy descriptors
          edid[126]=1;
-@@ -6095,11 +6135,20 @@
+@@ -6095,11 +6141,20 @@ public:
          else release();
      }
      // The IODisplay class is IOGraphicsFamily's, loaded here if nothing has loaded it yet (outside the framebuffer's start).
@@ -234,7 +241,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          OSData *edid=OSDynamicCast(OSData,self->getProperty("NativeDisplayEDID"));
          bool attached=false;
          if(display && edid && display->init()) {
-@@ -6109,6 +6158,10 @@
+@@ -6109,6 +6164,10 @@ public:
              display->setProperty("DisplayProductID",(unsigned long long)(bytes[10]|bytes[11]<<8),32);
              display->setName("NativeDisplay");
              attached=display->attach(self);
@@ -245,7 +252,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          }
          IOLog("NativeLegacyDisplay: display object %s (kext %d)\n",attached?"attached":"not attached",(int)loaded);
          OSSafeReleaseNULL(object);
-@@ -6122,7 +6175,22 @@
+@@ -6122,7 +6181,22 @@ public:
      // disable Metal GPU cloning and require an AppleM2Scaler device, freezing the built-in screen when mirroring.
      uint32_t colorRemapMode=0;
      IOReturn setDigitalOutMode(uint32_t colorID,uint32_t timingID) override {
@@ -269,7 +276,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          uint32_t width=0,height=0;getDisplayDimensions(&width,&height);
          setProperty("DisplayWidth",width,32);setProperty("DisplayHeight",height,32);setProperty("DPTimingModeId",timingID,32);
          return kIOReturnSuccess;
-@@ -6131,7 +6199,7 @@
+@@ -6131,7 +6205,7 @@ public:
      IOReturn getDigitalModeBlock(task_t,uint32_t block,uint32_t offset,const uint64_t *,uint32_t parameterCount,uint8_t *output,size_t length) const override {
          // macOS IOMobileFramebufferGetDigitalOutMode queries the fixed 44-byte block 65.
          if(block!=65)return kIOReturnUnsupported;
@@ -278,7 +285,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          if(offset!=0 || parameterCount!=0 || !output || length!=sizeof(mode))return kIOReturnBadArgument;
          if(!primary || !bootMapping)return kIOReturnNotReady;
          memcpy(output,mode,sizeof(mode));
-@@ -6173,7 +6241,7 @@
+@@ -6173,7 +6247,7 @@ NativeLegacyDisplay::MetaClass NativeLegacyDisplay::gMetaClass;
  const OSMetaClass * const NativeLegacyDisplay::metaClass = &NativeLegacyDisplay::gMetaClass;
  const OSMetaClass * const NativeLegacyDisplay::superClass = &IOMobileFramebufferLegacy::gMetaClass;
  NativeLegacyDisplay::NativeLegacyDisplay(const OSMetaClass *meta) : IOMobileFramebufferLegacy(meta) {}

@@ -1247,6 +1247,13 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "kDisplayProductIDASCII=0x383231343341ull",
             "kDisplayLegacyManufacturerID=0x61a9",
             "kDisplayTimingModes[]",
+            "{120,392,4,92,26,2,138}",
+            "{60,392,4,92,2224,2,138}",
+            "{144,142,4,92,26,2,138}",
+            "{90,894,4,92,26,2,138}",
+            "{50,894,4,92,1784,2,138}",
+            "{48,894,4,92,1949,2,138}",
+            "{30,894,4,92,4422,2,138}",
             "displayChild=display",
             "OSSafeReleaseNULL(displayChild)",
             'setProperty("TimingElements",allTimings)',
@@ -1294,15 +1301,25 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c",
             "kDsiTimingDb          = 0x01e8u",
             "dpu9SwitchRefreshLocked",
-            "st.io.wrMdp(st.io.cookie, base + kIntfVsyncPeriod, targetVtotal * htotal)",
+            "refreshModeForHz",
+            "{144u, 627u, 2198u}",
+            "{90u, 1003u, 2198u}",
+            "{30u, 1003u, 6594u}",
+            "st.io.wrDsi(st.io.cookie, l, kDsiTotal, ((target.vtotal - 1u) << 16) | (target.htotal - 1u))",
+            "st.io.wrMdp(st.io.cookie, base + kIntfHsyncCtl, (target.htotal << 16) | (savedHsync & 0xffffu))",
+            "st.io.wrMdp(st.io.cookie, base + kIntfVsyncPeriod, target.vtotal * target.htotal)",
+            "st.io.wrMdp(st.io.cookie, base + kIntfVsyncPulseWidth, vsyncPulse)",
+            "st.io.wrMdp(st.io.cookie, base + kIntfDisplayVStart, displayVStart)",
+            "st.io.wrMdp(st.io.cookie, base + kIntfDisplayVEnd, displayVEnd)",
             "native_dpu9_refresh_diag",
-            "targetVtotal * htotal",
             "[dpu9 refresh] attempts=",
         ):
             self.assertIn(marker, refresh_text)
         self.assertNotIn("package/ShengDisplayStandby.cpp", refresh_text)
         self.assertNotIn("panel_refresh_resync", refresh_text)
         self.assertNotIn("dcs=%u/%u/%u", refresh_text)
+        self.assertNotIn("sendDualDsiPacket", refresh_text)
+        self.assertNotIn("0xb2u", refresh_text)
         power_wake_patch = ROOT / "patches/fix-lcd/unixnu-sheng-power-wake-display.patch"
         self.assertTrue(power_wake_patch.is_file(), power_wake_patch)
         power_wake_text = power_wake_patch.read_text()
@@ -1322,10 +1339,11 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         patched_board = lcd_patches.patch_board_text(board)
         self.assertEqual(
             tomllib.loads(patched_board)["os_overrides"]["macos-27.3-26C5035r"]["payload"]["kernel_args"],
-            ["dpu-scanout=2", "orient=1", "ca-triple-buffer=0", "dpu-layers=1", "gop-timed-present=0"],
+            ["dpu-scanout=2", "orient=1", "ca-triple-buffer=1", "dpu-layers=1"],
         )
         self.assertEqual(lcd_patches.patch_board_text(patched_board), patched_board)
         self.assertEqual(lcd_patches.patch_board_text(BOARD_TOML), BOARD_TOML)
+        self.assertEqual(lcd_patches.DISPLAY_BOOT_ARGS, (("dpu-layers", "1"),))
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
         self.assertIn(Path("scripts/build-boot-runtime.py"), lcd_patches.RUNTIME_FILES)
         self.assertIn(Path("package/GpuPowerProbe.cpp"), lcd_patches.DEVICE_FILES)
