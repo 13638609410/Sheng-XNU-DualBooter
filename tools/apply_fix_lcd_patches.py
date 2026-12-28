@@ -1,12 +1,14 @@
 #!/usr/bin/env python3
-"""Apply the macOS built-in LCD visibility patches for sheng.
+"""Apply the macOS built-in LCD visibility and identity patches for sheng.
 
 UniXNU/drivers/GopFramebuffer/NativeLegacyDisplay.cpp presents an accepted
 metaclass name (IOMobileFramebufferShim/AppleCLCD2/AppleCLCD) above the existing
 NativeLegacyDisplay class so System Information can identify the built-in
-display. No original IOMobileFramebufferLegacy or IOService conformance is
-removed. UniXNU-sheng/package/GpuPowerProbe.cpp marks the published sgx service
-with device_type "sgx" so SPDisplaysReporter runs its display scan.
+display, retains its IODisplay child, publishes the Xiaomi Pad 6S Pro 12.4
+identity and 120/60 Hz timing elements. UniXNU/scripts/build-boot-runtime.py
+ships the matching DisplayVendorID-610/DisplayProductID-8550 override plist.
+UniXNU-sheng/package/GpuPowerProbe.cpp marks the published sgx service with
+device_type "sgx" so SPDisplaysReporter runs its display scan.
 """
 from __future__ import annotations
 
@@ -18,8 +20,11 @@ import sys
 ROOT = Path(__file__).resolve().parents[1]
 PATCH_DIR = ROOT / "patches/fix-lcd"
 DRIVER_PATCH = PATCH_DIR / "gopframebuffer-macos-display-identity.patch"
+DRIVER_IDENTITY_REFRESH_PATCH = PATCH_DIR / "gopframebuffer-lcd-identity-refresh.patch"
+RUNTIME_PATCH = PATCH_DIR / "unixnu-lcd-display-override.patch"
 DEVICE_PATCH = PATCH_DIR / "unixnu-sheng-sgx-device-type.patch"
 DRIVER_FILES = (Path("NativeLegacyDisplay.cpp"),)
+RUNTIME_FILES = (Path("scripts/build-boot-runtime.py"),)
 DEVICE_FILES = (Path("package/GpuPowerProbe.cpp"),)
 
 
@@ -62,8 +67,13 @@ def apply_patch(repo: Path, patch: Path, expected_files: tuple[Path, ...]) -> st
 
 
 def apply_all(unixnu: Path) -> list[tuple[str, str]]:
-    driver = unixnu.resolve() / "drivers/GopFramebuffer"
-    return [("gopframebuffer", apply_patch(driver, DRIVER_PATCH, DRIVER_FILES))]
+    root = unixnu.resolve()
+    driver = root / "drivers/GopFramebuffer"
+    return [
+        ("gopframebuffer", apply_patch(driver, DRIVER_PATCH, DRIVER_FILES)),
+        ("gopframebuffer-identity-refresh", apply_patch(driver, DRIVER_IDENTITY_REFRESH_PATCH, DRIVER_FILES)),
+        ("unixnu-display-override", apply_patch(root, RUNTIME_PATCH, RUNTIME_FILES)),
+    ]
 
 
 def apply_device_patch(sheng: Path) -> str:

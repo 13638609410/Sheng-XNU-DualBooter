@@ -1219,7 +1219,37 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             'gpuNode->setProperty("device_type", "sgx");',
         ):
             self.assertIn(marker, device_text)
+        identity_refresh_patch = ROOT / "patches/fix-lcd/gopframebuffer-lcd-identity-refresh.patch"
+        self.assertTrue(identity_refresh_patch.is_file(), identity_refresh_patch)
+        identity_refresh_text = identity_refresh_patch.read_text()
+        for marker in (
+            "diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp",
+            'kDisplayManufacturerID="XMI"',
+            'kDisplayProductName="Xiaomi Pad 6S Pro 12.4"',
+            "kDisplayProductIDASCII=0x383231343341ull",
+            "kDisplayLegacyManufacturerID=0x61a9",
+            "kDisplayTimingModes[]",
+            "displayChild=display",
+            "OSSafeReleaseNULL(displayChild)",
+            'setProperty("TimingElements",allTimings)',
+            'setProperty("PreferredTimingElements",timings)',
+            "selectedRefreshHz()",
+            "ops->setRefreshRate(ops->context,hz)",
+        ):
+            self.assertIn(marker, identity_refresh_text)
+        runtime_patch = ROOT / "patches/fix-lcd/unixnu-lcd-display-override.patch"
+        self.assertTrue(runtime_patch.is_file(), runtime_patch)
+        runtime_text = runtime_patch.read_text()
+        for marker in (
+            "diff --git a/scripts/build-boot-runtime.py b/scripts/build-boot-runtime.py",
+            "DisplayProductID-8550",
+            "Library/Displays/Contents/Resources/Overrides/DisplayVendorID-610",
+            "'scale-resolutions'",
+            "IOGFlags",
+        ):
+            self.assertIn(marker, runtime_text)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
+        self.assertIn(Path("scripts/build-boot-runtime.py"), lcd_patches.RUNTIME_FILES)
         self.assertIn(Path("package/GpuPowerProbe.cpp"), lcd_patches.DEVICE_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn("lcd_patches.main([str(unixnu_dir)])", patch_tool)
