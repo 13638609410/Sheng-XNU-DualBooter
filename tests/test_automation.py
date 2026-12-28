@@ -1250,10 +1250,10 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "{120,392,4,92,26,2,138}",
             "{60,392,4,92,2224,2,138}",
             "{144,142,4,92,26,2,138}",
-            "{90,894,4,92,26,2,138}",
-            "{50,894,4,92,1784,2,138}",
-            "{48,894,4,92,1949,2,138}",
-            "{30,894,4,92,4422,2,138}",
+            "{90,392,4,92,759,2,138}",
+            "{50,392,4,92,3103,2,138}",
+            "{48,392,4,92,3323,2,138}",
+            "{30,392,4,92,6620,2,138}",
             "displayChild=display",
             "OSSafeReleaseNULL(displayChild)",
             'setProperty("TimingElements",allTimings)',
@@ -1298,28 +1298,35 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         refresh_text = refresh_patch.read_text()
         for marker in (
             "diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp",
+            "diff --git a/package/ShengDisplayStandby.cpp b/package/ShengDisplayStandby.cpp",
             "diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c",
             "kDsiTimingDb          = 0x01e8u",
             "dpu9SwitchRefreshLocked",
             "refreshModeForHz",
             "{144u, 627u, 2198u}",
-            "{90u, 1003u, 2198u}",
-            "{30u, 1003u, 6594u}",
+            "{90u, 752u, 2931u}",
+            "{30u, 752u, 8792u}",
             "st.io.wrDsi(st.io.cookie, l, kDsiTotal, ((target.vtotal - 1u) << 16) | (target.htotal - 1u))",
             "st.io.wrMdp(st.io.cookie, base + kIntfHsyncCtl, (target.htotal << 16) | (savedHsync & 0xffffu))",
             "st.io.wrMdp(st.io.cookie, base + kIntfVsyncPeriod, target.vtotal * target.htotal)",
             "st.io.wrMdp(st.io.cookie, base + kIntfVsyncPulseWidth, vsyncPulse)",
             "st.io.wrMdp(st.io.cookie, base + kIntfDisplayVStart, displayVStart)",
             "st.io.wrMdp(st.io.cookie, base + kIntfDisplayVEnd, displayVEnd)",
+            "st.io.wrMdp(st.io.cookie, base + kIntfProgFetchStart, progFetchStart)",
+            "sheng_display_standby_panel_frc_pre",
+            "sheng_display_standby_panel_frc_post",
+            "sendDualDsiVideoDcsLongBatch",
+            "kDsiTrigBlockDmaWithinFrame",
+            "sheng_dsi_pack_packet",
             "native_dpu9_refresh_diag",
+            "frc=%u/%u/%u",
             "[dpu9 refresh] attempts=",
         ):
             self.assertIn(marker, refresh_text)
-        self.assertNotIn("package/ShengDisplayStandby.cpp", refresh_text)
         self.assertNotIn("panel_refresh_resync", refresh_text)
         self.assertNotIn("dcs=%u/%u/%u", refresh_text)
-        self.assertNotIn("sendDualDsiPacket", refresh_text)
-        self.assertNotIn("0xb2u", refresh_text)
+        self.assertIn("SHENG_DSI_CMD_DMA_LOW_POWER", refresh_text)
+        self.assertIn("SHENG_DSI_IRQ_VIDEO_DONE", refresh_text)
         power_wake_patch = ROOT / "patches/fix-lcd/unixnu-sheng-power-wake-display.patch"
         self.assertTrue(power_wake_patch.is_file(), power_wake_patch)
         power_wake_text = power_wake_patch.read_text()
@@ -1350,6 +1357,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         self.assertIn(Path("package/AppleARMBacklight.cpp"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/ShengDpu9Backend.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
+        self.assertIn(Path("package/ShengDisplayStandby.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_REFRESH_FILES)
         self.assertIn(Path("package/ButtonProbe.cpp"), lcd_patches.DEVICE_POWER_WAKE_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()

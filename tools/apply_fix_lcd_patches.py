@@ -34,6 +34,7 @@ DEVICE_FILES = (Path("package/GpuPowerProbe.cpp"),)
 DEVICE_BACKLIGHT_FILES = (Path("package/AppleARMBacklight.cpp"), Path("package/BootDiagExport.c"))
 DEVICE_REFRESH_FILES = (
     Path("package/ShengDpu9Backend.cpp"),
+    Path("package/ShengDisplayStandby.cpp"),
     Path("package/BootDiagExport.c"),
 )
 DEVICE_POWER_WAKE_FILES = (Path("package/ButtonProbe.cpp"),)
