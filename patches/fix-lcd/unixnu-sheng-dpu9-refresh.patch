@@ -9,24 +9,17 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
  bool sheng_dp_dpu_is_active(void) __attribute__((weak_import));
  void native_adreno_scanout_released(void) __attribute__((weak_import));
  bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
-@@ -155,8 +156,37 @@
+@@ -155,8 +156,30 @@
  // INTF_1 (DSI0) & INTF_2 (DSI1) video-mode registers for frameCounter latch gate.
  // On SM8550 DPU 9.0, INTF_TIMING_ENGINE_EN is offset 0x0000 (ShengDisplayStandby.h:49, ShengDp.cpp:1073).
  constexpr uint32_t kIntfTimingEn         = 0x0000u;
 +constexpr uint32_t kIntfHsyncCtl         = 0x0008u;
 +constexpr uint32_t kIntfVsyncPeriod      = 0x000cu;
-+constexpr uint32_t kIntfVsyncWidth       = 0x0014u;
-+constexpr uint32_t kIntfDispVStart       = 0x001cu;
-+constexpr uint32_t kIntfDispVEnd         = 0x0024u;
-+constexpr uint32_t kIntfDispHctl         = 0x003cu;
-+constexpr uint32_t kIntfConfig2          = 0x0060u;
-+constexpr uint32_t kIntfDataHctl         = 0x0064u;
  constexpr uint32_t kIntfFrameCount       = 0x00acu;
 +constexpr uint32_t kIntfLineCount        = 0x00b0u;
-+constexpr uint32_t kIntfConfig2Dynamic   = (1u << 24) | (1u << 28);
 +constexpr uint32_t kCtlIntfFlush         = 0x0110u;
 +constexpr uint32_t kCtlFlushIntfSummary  = 1u << 31;
- 
+
 +// SM8550 DSI 6G v2.7 physical offsets (msm dsi.xml + DSI_6G_REG_SHIFT=4).
 +constexpr uint32_t kDsiActiveH           = 0x0024u;
 +constexpr uint32_t kDsiActiveV           = 0x0028u;
@@ -47,7 +40,7 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
  constexpr uint32_t kDpuFetchCfgReset     = 0x00000087u;
  constexpr uint32_t kSsppDangerLutDefault = 0x0003ffffu;
  constexpr uint32_t kSsppSafeLutDefault   = 0x0000fe00u;
-@@ -709,6 +739,12 @@
+@@ -709,6 +732,12 @@
      uint32_t vfpDcsCount = 0u;
      uint32_t lastDsiSched = 0u;
      uint32_t dma45Releases = 0u;
@@ -58,9 +51,9 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +    uint32_t refreshLastPeriod = 0u;
 +    uint32_t refreshLastDsiTotal = 0u;
  };
- 
+
  Dpu9State gDpu9;
-@@ -2358,14 +2394,225 @@
+@@ -2358,14 +2387,210 @@
      const uint32_t n = st->busy.copyActive(outKeys, maxKeys);
      hwUnlock();
      return n;
@@ -81,8 +74,8 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +    const uint64_t now = st.io.nowAbs(st.io.cookie);
 +    const uint64_t budget = refreshBudgetAbs(st, budgetNs);
 +    return now >= start && (now - start) >= budget;
- }
- 
++}
++
 +static bool refreshWaitLineLocked(const Dpu9State &st) {
 +    const uint64_t start = st.io.nowAbs ? st.io.nowAbs(st.io.cookie) : 0u;
 +    for (unsigned spins = 0u; spins < 20000000u; ++spins) {
@@ -103,8 +96,8 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +        refreshSpin();
 +    }
 +    return false;
-+}
-+
+ }
+
 +static bool refreshDelayLocked(const Dpu9State &st, uint64_t ns) {
 +    if (!st.io.nowAbs) return true;
 +    const uint64_t start = st.io.nowAbs(st.io.cookie);
@@ -196,19 +189,11 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +        st.io.wrDsi(st.io.cookie, l, kDsiTimingFlush, 1u);
 +    }
 +
-+    uint32_t savedHsync[2]{}, savedPeriod[2]{}, savedWidth[2]{}, savedDispVStart[2]{}, savedDispVEnd[2]{};
-+    uint32_t savedDispHctl[2]{}, savedDataHctl[2]{}, savedConfig2[2]{};
 +    for (unsigned i = 0u; i < links; ++i) {
 +        const uint32_t base = i ? sm8550_dpu9::kIntf2Base : sm8550_dpu9::kIntf1Base;
-+        savedHsync[i] = st.io.rdMdp(st.io.cookie, base + kIntfHsyncCtl);
-+        savedPeriod[i] = st.io.rdMdp(st.io.cookie, base + kIntfVsyncPeriod);
-+        savedWidth[i] = st.io.rdMdp(st.io.cookie, base + kIntfVsyncWidth);
-+        savedDispVStart[i] = st.io.rdMdp(st.io.cookie, base + kIntfDispVStart);
-+        savedDispVEnd[i] = st.io.rdMdp(st.io.cookie, base + kIntfDispVEnd);
-+        savedDispHctl[i] = st.io.rdMdp(st.io.cookie, base + kIntfDispHctl);
-+        savedDataHctl[i] = st.io.rdMdp(st.io.cookie, base + kIntfDataHctl);
-+        savedConfig2[i] = st.io.rdMdp(st.io.cookie, base + kIntfConfig2);
-+        if ((savedHsync[i] >> 16) != htotal || savedPeriod[i] != period) {
++        const uint32_t savedHsync = st.io.rdMdp(st.io.cookie, base + kIntfHsyncCtl);
++        const uint32_t savedPeriod = st.io.rdMdp(st.io.cookie, base + kIntfVsyncPeriod);
++        if ((savedHsync >> 16) != htotal || savedPeriod != period) {
 +            for (unsigned l = 0u; l < links; ++l) {
 +                st.io.wrDsi(st.io.cookie, l, kDsiTimingFlush, 0u);
 +                st.io.wrDsi(st.io.cookie, l, kDsiTimingDb, 0u);
@@ -218,14 +203,7 @@ diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
 +    }
 +    for (unsigned i = 0u; i < links; ++i) {
 +        const uint32_t base = i ? sm8550_dpu9::kIntf2Base : sm8550_dpu9::kIntf1Base;
-+        st.io.wrMdp(st.io.cookie, base + kIntfHsyncCtl, savedHsync[i]);
 +        st.io.wrMdp(st.io.cookie, base + kIntfVsyncPeriod, targetVtotal * htotal);
-+        st.io.wrMdp(st.io.cookie, base + kIntfVsyncWidth, savedWidth[i]);
-+        st.io.wrMdp(st.io.cookie, base + kIntfDispVStart, savedDispVStart[i]);
-+        st.io.wrMdp(st.io.cookie, base + kIntfDispVEnd, savedDispVEnd[i]);
-+        st.io.wrMdp(st.io.cookie, base + kIntfDispHctl, savedDispHctl[i]);
-+        st.io.wrMdp(st.io.cookie, base + kIntfDataHctl, savedDataHctl[i]);
-+        st.io.wrMdp(st.io.cookie, base + kIntfConfig2, savedConfig2[i] | kIntfConfig2Dynamic);
 +    }
 +    if (st.io.barrier) st.io.barrier(st.io.cookie);
 +    st.io.wrMdp(st.io.cookie, ctl + kCtlIntfFlush, dual ? ((1u << 1) | (1u << 2)) : (1u << 1));
