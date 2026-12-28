@@ -25,7 +25,9 @@ _LOCAL_CACHE_STATIC_ROOTS = (
     ROOT / 'drivers/Adreno740', ROOT / 'drivers/QcomDwc3', ROOT / 'drivers/QcomIris',
     ROOT / 'drivers/NativeIOA2Audio', ROOT / 'drivers/Ath12kWifi',
     ROOT / 'drivers/ShengNovatekTouch', ROOT / 'drivers/ShengHidInput',
-    ROOT / 'build/sheng-gmu', ROOT / 'build/adreno740/include',
+    ROOT / 'drivers/QcaBluetooth', ROOT / 'drivers/QcomCamera',
+    ROOT / 'drivers/SoftwareAES', ROOT / 'drivers/NativeKeyStoreEvents',
+    ROOT / 'build', ROOT / '.cache/IONetworkingFamily-188',
 )
 
 
@@ -55,7 +57,7 @@ def _local_cache_header_mtime():
     if _LOCAL_CACHE_HEADER_MTIME is not None:
         return _LOCAL_CACHE_HEADER_MTIME
     latest = 0
-    for base in _LOCAL_CACHE_STATIC_ROOTS:
+    for base in _LOCAL_CACHE_STATIC_ROOTS + (OUT,):
         if not base.exists():
             continue
         for path in base.rglob('*'):
@@ -92,7 +94,7 @@ def _local_compile_cached(cmd, src, dst, cwd):
                 return
         except OSError:
             pass
-    if dst.is_file():
+    if dst.is_file() and not stamp_path.is_file():
         try:
             dst_mtime = dst.stat().st_mtime_ns
             if Path(src).stat().st_mtime_ns <= dst_mtime and _local_cache_header_mtime() <= dst_mtime:
@@ -116,12 +118,11 @@ _LOCAL_STATIC_ROOTS = (
     ROOT / 'drivers/AdrenoMetal', ROOT / 'drivers/Adreno740',
     ROOT / 'drivers/VirtioMmioConsole', ROOT / 'drivers/VirtioMmioBlock',
     ROOT / 'drivers/NativeIOA2Audio', ROOT / 'drivers/Ath12kWifi',
-    ROOT / 'drivers/ShengHidInput', ROOT / 'kits/sheng',
-    ROOT / 'kits/Sm8550Platform', ROOT / 'kits/ArmSmmu4K',
+    ROOT / 'drivers/ShengHidInput', ROOT / 'drivers/QcaBluetooth',
+    ROOT / 'drivers/QcomDwc3', ROOT / 'drivers/QcomIris',
+    ROOT / 'kits/sheng', ROOT / 'kits/Sm8550Platform', ROOT / 'kits/ArmSmmu4K',
     ROOT / 'kits/AdrenoPM4', ROOT / 'kits/AdrenoFirmware',
-    ROOT / 'build/native-legacy-display', ROOT / 'build/native-gop-presenter',
-    ROOT / 'build/sheng-gmu', ROOT / 'build/adreno740/include',
-    ROOT / 'build/storage-abi/include',
+    ROOT / 'build',
 )
 
 
@@ -154,7 +155,10 @@ def _local_header_mtime():
     if _LOCAL_HEADER_MTIME is not None:
         return _LOCAL_HEADER_MTIME
     latest = 0
-    for base in _LOCAL_STATIC_ROOTS:
+    roots = list(_LOCAL_STATIC_ROOTS)
+    if out not in roots:
+        roots.append(out)
+    for base in roots:
         if not base.exists():
             continue
         for path in base.rglob('*'):
@@ -226,7 +230,7 @@ except OSError:
     pass
 cache_key = key_hash.hexdigest()
 cached = destination.is_file() and stamp_path.is_file() and stamp_path.read_text().strip() == cache_key
-if not cached and destination.is_file():
+if not cached and destination.is_file() and not stamp_path.is_file():
     try:
         dst_mtime = destination.stat().st_mtime_ns
         cached = source.stat().st_mtime_ns <= dst_mtime and _local_header_mtime() <= dst_mtime
@@ -309,12 +313,19 @@ def runtime_stamp(work: Path, os_name: str, page_size: str) -> str:
     h.update(f"runtime-inputs-v1:{os_name}:{page_size}\n".encode())
     _hash_tree(h, work / "UniXNU/scripts", skip_dirs=(".git",),
                skip_files=("build-arm-driver.py",))
+    _hash_tree(h, work / "UniXNU/drivers/Adreno740", suffixes=(".h", ".hpp"),
+               skip_dirs=(".git", "build", "out"))
+    _hash_tree(h, work / "UniXNU/drivers/GopFramebuffer", suffixes=(".h", ".hpp"),
+               skip_dirs=(".git", "build", "out"))
+    _hash_tree(h, work / "UniXNU/profiles/os", skip_dirs=(".git",))
     _hash_tree(h, work / "UniXNU-sheng/scripts", skip_dirs=(".git",),
                skip_files=("build-gop-legacy-display-27.py",))
     _hash_tree(h, work / "UniXNU-sheng/hal")
-    _hash_tree(h, work / "UniXNU-sheng/package", suffixes=(".h",), skip_dirs=("tests", ".git"))
+    _hash_tree(h, work / "UniXNU-sheng/package", suffixes=(".h", ".hpp"),
+               skip_dirs=("tests", ".git", "out"))
     _hash_tree(h, work / "UniXNU-sheng/drivers/NativeTouchID", skip_dirs=(".git",))
     _hash_tree(h, work / "UniXNU-sheng/drivers/QcaBluetooth", skip_dirs=(".git", "out"))
+    _hash_tree(h, work / "UniXNU-sheng/drivers/AdrenoMetal", skip_dirs=(".git", "build", "out"))
     _hash_tree(h, work / "UniXNU-sheng/firmware/fingerprint")
     _hash_tree(h, work / "NativeMetal", skip_dirs=(".git", "build", "target"))
     board = work / "UniXNU-sheng/board.toml"
