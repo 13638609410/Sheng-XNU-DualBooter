@@ -106,6 +106,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
         lcd_device_patcher = mock.patch.object(lcd_patches, "apply_device_patch", return_value="applied")
         self._lcd_device_patch = lcd_device_patcher.start()
         self.addCleanup(lcd_device_patcher.stop)
+        lcd_backlight_patcher = mock.patch.object(lcd_patches, "apply_device_backlight_patch", return_value="applied")
+        self._lcd_backlight_patch = lcd_backlight_patcher.start()
+        self.addCleanup(lcd_backlight_patcher.stop)
         watchdog_patcher = mock.patch.object(watchdog_patches, "main", return_value=0)
         self._watchdog_patch_main = watchdog_patcher.start()
         self.addCleanup(watchdog_patcher.stop)
@@ -1225,7 +1228,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         for marker in (
             "diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp",
             'kDisplayManufacturerID="XMI"',
-            'kDisplayProductName="Xiaomi Pad 6S Pro 12.4"',
+            'kDisplayProductName="Color LCD"',
             "kDisplayProductIDASCII=0x383231343341ull",
             "kDisplayLegacyManufacturerID=0x61a9",
             "kDisplayTimingModes[]",
@@ -1248,12 +1251,28 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "IOGFlags",
         ):
             self.assertIn(marker, runtime_text)
+        backlight_patch = ROOT / "patches/fix-lcd/unixnu-sheng-backlight-900nits-diag.patch"
+        self.assertTrue(backlight_patch.is_file(), backlight_patch)
+        backlight_text = backlight_patch.read_text()
+        for marker in (
+            "diff --git a/package/AppleARMBacklight.cpp b/package/AppleARMBacklight.cpp",
+            "diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c",
+            "kMaxNits = 900",
+            "kMinMilliNits = 2439",
+            "native_backlight_jump_log",
+            "WindowServer reads these as 16.16 fixed-point nits",
+            "[backlight req] total=",
+        ):
+            self.assertIn(marker, backlight_text)
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
         self.assertIn(Path("scripts/build-boot-runtime.py"), lcd_patches.RUNTIME_FILES)
         self.assertIn(Path("package/GpuPowerProbe.cpp"), lcd_patches.DEVICE_FILES)
+        self.assertIn(Path("package/AppleARMBacklight.cpp"), lcd_patches.DEVICE_BACKLIGHT_FILES)
+        self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         patch_tool = (ROOT / "tools/patch_unixnu_sheng.py").read_text()
         self.assertIn("lcd_patches.main([str(unixnu_dir)])", patch_tool)
         self.assertIn("lcd_patches.apply_device_patch(device_dir)", patch_tool)
+        self.assertIn("lcd_patches.apply_device_backlight_patch(device_dir)", patch_tool)
 
         with tempfile.TemporaryDirectory() as tmp:
             repo = Path(tmp) / "repo"

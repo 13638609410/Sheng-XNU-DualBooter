@@ -11,7 +11,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
 +static constexpr uint32_t kDisplayLegacyManufacturerID=0x61a9;
 +static constexpr uint64_t kDisplayProductIDASCII=0x383231343341ull; // 'A' + "34128"
 +static constexpr const char *kDisplayManufacturerID="XMI";
-+static constexpr const char *kDisplayProductName="Xiaomi Pad 6S Pro 12.4";
++static constexpr const char *kDisplayProductName="Color LCD";
 +struct DisplayTimingMode { uint32_t hz,hfp,hsync,hbp,vfp,vsync,vbp; };
 +// The panel's two modes that share its boot clock: 120 Hz and 60 Hz differ only in the vertical front porch.
 +static constexpr DisplayTimingMode kDisplayTimingModes[]={
@@ -200,7 +200,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
          d[12]=(uint8_t)widthMm;d[13]=(uint8_t)heightMm;d[14]=(uint8_t)(((widthMm>>8)&0xf)<<4|((heightMm>>8)&0xf));
          d[17]=0x1a;                            // digital separate sync, h- v+ (CVT reduced blanking)
 -        static const uint8_t name[18]={0,0,0,0xfc,0,'U','n','i','X','N','U','\n',' ',' ',' ',' ',' ',' '};
-+        static const uint8_t name[18]={0,0,0,0xfc,0,'X','i','a','o','m','i',' ','P','a','d',' ','6','S'};
++        static const uint8_t name[18]={0,0,0,0xfc,0,'C','o','l','o','r',' ','L','C','D','\n',' ',' ',' '};
          memcpy(edid+72,name,18);
          for(unsigned at=90;at<126;at+=18)edid[at+3]=0x10;   // dummy descriptors
          edid[126]=1;

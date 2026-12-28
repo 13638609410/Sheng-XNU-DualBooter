@@ -243,6 +243,7 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
         raise PatchError("failed to apply fix-lcd patches")
     try:
         lcd_patches.apply_device_patch(device_dir)
+        lcd_patches.apply_device_backlight_patch(device_dir)
     except (lcd_patches.PatchError, OSError) as exc:
         raise PatchError(f"failed to apply fix-lcd device patch: {exc}")
 

@@ -13,7 +13,7 @@ diff --git a/scripts/build-boot-runtime.py b/scripts/build-boot-runtime.py
 +            logical_sizes = [(1696, 1131), (1524, 1016), (1354, 903), (1184, 790), (1016, 678)]
 +            (display_override / 'DisplayProductID-8550').write_bytes(plistlib.dumps({
 +                'DisplayVendorID': 0x610, 'DisplayProductID': 0x8550,
-+                'DisplayProductName': 'Xiaomi Pad 6S Pro 12.4', 'IOGFlags': 4,
++                'DisplayProductName': 'Color LCD', 'IOGFlags': 4,
 +                'scale-resolutions': [struct.pack('>II', 2 * w, 2 * h) for w, h in logical_sizes],
 +            }, fmt=plistlib.FMT_XML))
 +            directories += ['test/share', manual,
