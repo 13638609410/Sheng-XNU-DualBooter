@@ -1302,6 +1302,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c",
             "kDsiTimingDb          = 0x01e8u",
             "dpu9SwitchRefreshLocked",
+            "dpu9FinishRefreshLocked",
             "refreshModeForHz",
             "{144u, 627u, 2198u}",
             "{90u, 1003u, 2198u}",

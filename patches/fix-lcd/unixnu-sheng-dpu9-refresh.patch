@@ -216,7 +216,7 @@ index fb06f2a..4058be0 100644
      if (__atomic_load_n(&gState, __ATOMIC_ACQUIRE) != nullptr) return;
      unsigned mode = 0, vblankEn = 0, dpLevel = 0;
 diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
-index 6a42a55..6301431 100644
+index 6a42a55..4ba4a6e 100644
 --- a/package/ShengDpu9Backend.cpp
 +++ b/package/ShengDpu9Backend.cpp
 @@ -39,12 +39,22 @@ extern "C" {
@@ -335,7 +335,7 @@ index 6a42a55..6301431 100644
      st->started = true;
      st->hasLayout = false;
      if (st->stopNeedsDetach) {
-@@ -2360,13 +2439,281 @@ static uint32_t dpu9ActiveScanoutKeys(void *ctx, native_dpu::SurfaceKey *outKeys
+@@ -2360,13 +2439,306 @@ static uint32_t dpu9ActiveScanoutKeys(void *ctx, native_dpu::SurfaceKey *outKeys
      return n;
  }
  
@@ -401,8 +401,17 @@ index 6a42a55..6301431 100644
 +// Video-mode refresh switch: the NT36532E modes share one compressed link clock, so
 +// programming a new rate means changing the compressed htotal/vtotal in both DSI links
 +// and the matching DPU INTF timing words. Staged in the first half of the active frame
-+// and latched by CTL_INTF_FLUSH + CTL_FLUSH. No panel DCS command is sent here.
-+static uint32_t dpu9SwitchRefreshLocked(Dpu9State &st, const RefreshMode &target) {
++// and latched by CTL_INTF_FLUSH + CTL_FLUSH. The panel B2/B3 post command is sent by
++// dpu9SetRefreshRate right after this kickoff, while DSI timing DB is still enabled;
++// dpu9FinishRefreshLocked then waits for the latch and disables TIMING_DB_MODE.
++struct RefreshLatch {
++    bool pending;
++    uint64_t frame0;
++    uint32_t ctl;
++    unsigned links;
++};
++static uint32_t dpu9SwitchRefreshLocked(Dpu9State &st, const RefreshMode &target, RefreshLatch &latch) {
++    latch = {};
 +    if (!st.io.rdMdp || !st.io.wrMdp || !st.io.rdDsi || !st.io.wrDsi) return 2u;
 +    const uint32_t ctl = sm8550_dpu9::ctlBase(0u);
 +    const bool dual = st.topo.mixers >= 2u;
@@ -454,6 +463,7 @@ index 6a42a55..6301431 100644
 +            return 5u;
 +        }
 +        st.io.wrDsi(st.io.cookie, l, kDsiTimingDb, 1u);
++        if (st.io.barrier) st.io.barrier(st.io.cookie);
 +        st.io.wrDsi(st.io.cookie, l, kDsiActiveH, dsiActiveH[l]);
 +        st.io.wrDsi(st.io.cookie, l, kDsiActiveV, dsiActiveV[l]);
 +        st.io.wrDsi(st.io.cookie, l, kDsiTotal, ((target.vtotal - 1u) << 16) | (target.htotal - 1u));
@@ -493,18 +503,25 @@ index 6a42a55..6301431 100644
 +    st.io.wrMdp(st.io.cookie, ctl + kCtlIntfFlush, dual ? ((1u << 1) | (1u << 2)) : (1u << 1));
 +    st.io.wrMdp(st.io.cookie, ctl + sm8550_dpu9::kCtlFlush, kCtlFlushIntfSummary);
 +    if (st.io.barrier) st.io.barrier(st.io.cookie);
++    latch.pending = true;
++    latch.frame0 = frame0;
++    latch.ctl = ctl;
++    latch.links = links;
++    return 0u;
++}
 +
++static uint32_t dpu9FinishRefreshLocked(Dpu9State &st, const RefreshLatch &latch) {
++    if (!latch.pending) return 0u;
 +    bool ok = true;
-+    if (!refreshWaitFrameEdgeLocked(st, frame0)) ok = false;
++    if (!refreshWaitFrameEdgeLocked(st, latch.frame0)) ok = false;
 +    if (ok && !refreshDelayLocked(st, 2000000ull)) ok = false;
-+    for (unsigned l = 0u; l < links; ++l) {
-+        st.io.wrDsi(st.io.cookie, l, kDsiTimingFlush, 0u);
++    for (unsigned l = 0u; l < latch.links; ++l) {
 +        st.io.wrDsi(st.io.cookie, l, kDsiTimingDb, 0u);
 +    }
 +    if (st.io.barrier) st.io.barrier(st.io.cookie);
-+    if (ok && !refreshWaitFlushClearLocked(st, ctl, 50000000ull)) ok = false;
++    if (ok && !refreshWaitFlushClearLocked(st, latch.ctl, 50000000ull)) ok = false;
 +    if (!ok) return 7u;
-+    st.refreshLastPeriod = st.io.rdMdp(st.io.cookie, base1 + kIntfVsyncPeriod);
++    st.refreshLastPeriod = st.io.rdMdp(st.io.cookie, sm8550_dpu9::kIntf1Base + kIntfVsyncPeriod);
 +    st.refreshLastDsiTotal = st.io.rdDsi(st.io.cookie, 0u, kDsiTotal);
 +    return 0u;
 +}
@@ -554,14 +571,35 @@ index 6a42a55..6301431 100644
 +    hwLock();
 +    bool ok = true;
 +    uint32_t err = 0u;
-+    if (switching) {
++    RefreshLatch latch{};
++    int postRc = 0;
++    bool postCalled = false;
++    {
 +        DpuMmioGuard mmio;
-+        if (!mmio.entered()) {
-+            err = 2u;
-+            ok = false;
-+        } else {
-+            err = dpu9SwitchRefreshLocked(*st, *target);
-+            ok = (err == 0u);
++        if (switching) {
++            if (!mmio.entered()) {
++                err = 2u;
++                ok = false;
++            } else {
++                err = dpu9SwitchRefreshLocked(*st, *target, latch);
++                ok = (err == 0u);
++            }
++        }
++        if (ok && frcGroupChanged) {
++            postCalled = true;
++            postRc = -5;
++            if (&sheng_display_standby_panel_frc_post) {
++                postRc = sheng_display_standby_panel_frc_post(hz);
++            }
++        }
++        if (ok && latch.pending) {
++            if (!mmio.entered()) {
++                err = 2u;
++                ok = false;
++            } else {
++                err = dpu9FinishRefreshLocked(*st, latch);
++                ok = (err == 0u);
++            }
 +        }
 +    }
 +    const bool currentMatchesOld = st->refreshHz == oldHz;
@@ -573,19 +611,6 @@ index 6a42a55..6301431 100644
 +    }
 +    st->refreshLastErr = ok ? 0u : (err ? err : 8u);
 +    st->refreshLastHz = hz;
-+    hwUnlock();
-+
-+    int postRc = 0;
-+    bool postCalled = false;
-+    if (ok && frcGroupChanged) {
-+        postCalled = true;
-+        postRc = -5;
-+        if (&sheng_display_standby_panel_frc_post) {
-+            postRc = sheng_display_standby_panel_frc_post(hz);
-+        }
-+    }
-+
-+    hwLock();
 +    if (preCalled) {
 +        if (preRc == 0) ++st->refreshFrcOk;
 +        else {
