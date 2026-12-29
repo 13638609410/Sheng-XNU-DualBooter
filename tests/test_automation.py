@@ -1320,6 +1320,11 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "sheng_dsi_pack_packet",
             "diff --git a/package/TouchProbe.cpp b/package/TouchProbe.cpp",
             "sheng_touch_post_display_wake",
+            "sheng_touch_refresh_changed",
+            "TouchRefreshChanged",
+            "refreshFrcGroup",
+            "b3 = 0x80u;",
+            "NVT_REBUILD_KINDS",
             "restoreScan(true)",
             "native_touch_loop_step",
             "native_dpu9_refresh_diag",
@@ -1327,6 +1332,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "[dpu9 refresh] attempts=",
         ):
             self.assertIn(marker, refresh_text)
+        self.assertNotIn("const uint8_t b2 = (hz == 144u) ? 0x00u : 0x91u;", refresh_text)
         self.assertNotIn("panel_refresh_resync", refresh_text)
         self.assertNotIn("dcs=%u/%u/%u", refresh_text)
         self.assertIn("SHENG_DSI_CMD_DMA_LOW_POWER", refresh_text)
