@@ -1,8 +1,8 @@
 diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c
-index 89b54e9..9fa2ee3 100644
+index 1e61c8e..6b25e34 100644
 --- a/package/BootDiagExport.c
 +++ b/package/BootDiagExport.c
-@@ -679,6 +679,9 @@ extern size_t native_ufs_stats_text(char *buf, size_t cap) __attribute__((weak_i
+@@ -672,6 +672,9 @@ extern size_t native_ufs_stats_text(char *buf, size_t cap) __attribute__((weak_i
  extern volatile uint32_t native_wifi_aspm[6] __attribute__((weak_import));
  extern volatile uint32_t native_touch_stage_done __attribute__((weak_import));
  extern volatile uint32_t native_touch_frames __attribute__((weak_import));
@@ -12,7 +12,7 @@ index 89b54e9..9fa2ee3 100644
  extern volatile int native_touch_error __attribute__((weak_import));
  extern volatile uint32_t native_touch_irq_stats[4] __attribute__((weak_import));
  extern volatile uint32_t native_touch_wake_diag[6] __attribute__((weak_import));
-@@ -1385,6 +1388,7 @@ extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_im
+@@ -1380,6 +1383,7 @@ extern volatile uint32_t sheng_edge_idle_beside_excess[2] __attribute__((weak_im
  extern volatile int32_t sheng_sleep_stats[8] __attribute__((weak_import));
  extern volatile int32_t native_buttons_stats[10] __attribute__((weak_import));
  extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
@@ -20,7 +20,7 @@ index 89b54e9..9fa2ee3 100644
  extern volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_import));
  extern volatile uint32_t native_dpu9_live_diag[16] __attribute__((weak_import));
  extern uint32_t native_dpu9_layer_stats[2][5] __attribute__((weak_import));
-@@ -1479,6 +1483,12 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
+@@ -1495,6 +1499,12 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
        "[dpu9] reg=%d pres=%d fast=%d full=%d lat=%d hbb=%d err=%d dcs=%d\n";
      const volatile int32_t *s = native_dpu9_stats;
      DD_PUT(f_dpu9, s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]);
@@ -33,7 +33,7 @@ index 89b54e9..9fa2ee3 100644
      if (&native_dpu9_ubwc_diag) {
        static const char f_ubwc[] BL_DC_STR =
          "[dpu9 ubwc] mode=%d ready=%u dec=%x mdss144=%x ctrl2=%u pred=%u flips=%u uerr=%u last=%x reg=%u hbb=%u\n";
-@@ -1694,7 +1704,7 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
+@@ -1693,7 +1703,7 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
    }
    if (&native_touch_stage_done) {
      static const char f_touch[] BL_DC_STR =
@@ -42,7 +42,7 @@ index 89b54e9..9fa2ee3 100644
      const uint32_t i0 = &native_touch_irq_stats ? native_touch_irq_stats[0] : 0u;
      const uint32_t i1 = &native_touch_irq_stats ? native_touch_irq_stats[1] : 0u;
      const uint32_t i2 = &native_touch_irq_stats ? native_touch_irq_stats[2] : 0u;
-@@ -1705,7 +1715,11 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
+@@ -1704,7 +1714,11 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
      const int32_t w4 = &native_touch_wake_diag ? (int32_t)native_touch_wake_diag[4] : 0;
      const uint32_t w5 = &native_touch_wake_diag ? native_touch_wake_diag[5] : 0u;
      DD_PUT(f_touch, native_touch_stage_done, &native_touch_frames ? native_touch_frames : 0u,
@@ -215,13 +215,13 @@ index fb06f2a..e14f06b 100644
      if (__atomic_load_n(&gState, __ATOMIC_ACQUIRE) != nullptr) return;
      unsigned mode = 0, vblankEn = 0, dpLevel = 0;
 diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
-index 6a42a55..bf36364 100644
+index f4371da..7cabfb3 100644
 --- a/package/ShengDpu9Backend.cpp
 +++ b/package/ShengDpu9Backend.cpp
-@@ -39,12 +39,22 @@ extern "C" {
- // background-only present. These counters persist across standby and restart.
- uint32_t native_dpu9_layer_stats[2][native_dpu::kMaxLayers + 1u];
- uint32_t native_dpu9_video_stats[15];
+@@ -45,12 +45,22 @@ uint32_t native_dpu9_video_stats[15];
+ // Successful presents: address flip, cursor, combined, full. Split-crop
+ // and refused fast hints are subsets, not additional frames.
+ uint32_t native_dpu9_motion_stats[7];
 +uint32_t native_dpu9_refresh_diag[11];
  bool sheng_dp_dpu_is_active(void) __attribute__((weak_import));
  void native_adreno_scanout_released(void) __attribute__((weak_import));
@@ -241,7 +241,7 @@ index 6a42a55..bf36364 100644
  }
  
  #ifndef SHENG_DPU9_HOST_TEST
-@@ -155,7 +165,67 @@ constexpr unsigned kLmBlendStageEnd      = 11u; // exclusive (stages 0..10)
+@@ -161,7 +171,67 @@ constexpr unsigned kLmBlendStageEnd      = 11u; // exclusive (stages 0..10)
  // INTF_1 (DSI0) & INTF_2 (DSI1) video-mode registers for frameCounter latch gate.
  // On SM8550 DPU 9.0, INTF_TIMING_ENGINE_EN is offset 0x0000 (ShengDisplayStandby.h:49, ShengDp.cpp:1073).
  constexpr uint32_t kIntfTimingEn         = 0x0000u;
@@ -309,7 +309,7 @@ index 6a42a55..bf36364 100644
  
  constexpr uint32_t kDpuFetchCfgReset     = 0x00000087u;
  constexpr uint32_t kSsppDangerLutDefault = 0x0003ffffu;
-@@ -709,6 +779,15 @@ struct Dpu9State {
+@@ -715,6 +785,15 @@ struct Dpu9State {
      uint32_t vfpDcsCount = 0u;
      uint32_t lastDsiSched = 0u;
      uint32_t dma45Releases = 0u;
@@ -325,7 +325,7 @@ index 6a42a55..bf36364 100644
  };
  
  Dpu9State gDpu9;
-@@ -1796,7 +1875,7 @@ static bool dpu9Start(void *ctx, uint32_t width, uint32_t height, uint32_t hz) {
+@@ -1924,7 +2003,7 @@ static bool dpu9Start(void *ctx, uint32_t width, uint32_t height, uint32_t hz) {
      // Preserve any unlatched stop/blank/present protection across restart: if hardware has
      // now latched the prior mask, retire/promote it; otherwise keep pendingFlushMask and
      // slot protection intact so present/poll cannot drop protection on a still-scanning buffer.
@@ -334,7 +334,7 @@ index 6a42a55..bf36364 100644
      st->started = true;
      st->hasLayout = false;
      if (st->stopNeedsDetach) {
-@@ -2360,13 +2439,316 @@ static uint32_t dpu9ActiveScanoutKeys(void *ctx, native_dpu::SurfaceKey *outKeys
+@@ -2521,13 +2600,316 @@ static uint32_t dpu9ActiveScanoutKeys(void *ctx, native_dpu::SurfaceKey *outKeys
      return n;
  }
  

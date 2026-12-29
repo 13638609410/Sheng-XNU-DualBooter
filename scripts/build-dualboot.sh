@@ -205,6 +205,8 @@ UEFI_PATH="$(cd "$UEFI_PATH" && pwd)"
 # UniXNU-sheng 68001ad3/e3424114); temporarily disabled.
 # python3 "$ROOT/tools/apply_fix_lock_state_patches.py" "$UNIXNU_PATH"
 
+export NATIVE_METAL_DIR="$NATIVEMETAL_PATH"
+export UNIXNU_NATIVEMETAL_DIR="$NATIVEMETAL_PATH"
 patch_args=("$DEVICE" --partition-gib "$PARTITION_GIB" --report "$WORK_DIR/unixnu-patch.json" \
             --github-output "$WORK_DIR/unixnu-patch.env" --unixnu "$UNIXNU_PATH")
 if [ -n "$DATA_GIB" ]; then
@@ -218,8 +220,6 @@ PY
 )"
 
 export UNIXNU_DATA_GIB="$DATA_GIB_ACTUAL"
-export NATIVE_METAL_DIR="$NATIVEMETAL_PATH"
-export UNIXNU_NATIVEMETAL_DIR="$NATIVEMETAL_PATH"
 export UNIXNU_UNIQUE_CHIP_ID="${UNIXNU_UNIQUE_CHIP_ID:-00000001}"
 if [ -z "${UNIXNU_LAB_PASSWORD:-}" ]; then
   export UNIXNU_LAB_PASSWORD="password"

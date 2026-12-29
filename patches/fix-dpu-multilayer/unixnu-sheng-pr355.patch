@@ -1,0 +1,3630 @@
+diff --git a/README.md b/README.md
+index f07c36e..62f756a 100644
+--- a/README.md
++++ b/README.md
+@@ -39,12 +39,67 @@ On macOS 27.3 (`26C5035r`), take two snapshots with
+ panel. Compare the `[dpu9 layers]` **latched** counters for 0 through 4 layers.
+ Three layers are enabled by default (four is the limit via `dpu-layers=4`). The compositor can combine several windows into one surface.
+ 
++The `[dpu9 motion]` row counts successful submissions. `flip` updates addresses,
++`cursor` moves a pointer, `combined` moves the dedicated cursor and switches
++desktop buffers in one flush, `video` moves a video plane, and `full` programs
++the entire route. `split_crop` and `fallback` are subsets. A submission can
++still be waiting for the panel. Check the latched counters separately.
++Use `dpu-layers=4` to exercise the dedicated cursor in slot 3.
++
+ The `[dpu9 video]` row counts video submissions and transitions off video.
+ After a flush, `done` requires the CTL bits to clear and both DSI links to
+ advance. `wait_left` and `wait_right` count submissions that waited on one
+ link. `catchup` counts cases where the slower link caught up while its peer
+ stayed still. Check `superseded` when a stop replaces a pending flush.
+-Dedicated cursor and CPU video writeback support depend on the GOP frontend.
++
++The sheng builder stages its own frontend for the pinned GopFramebuffer
++`9c23b508` on `26C5035r`. It verifies the two source files before patching
++build copies. When updating the pin, review the patch and both sets of
++hashes in `scripts/sheng_dpu9_frontend.py`. The iPadOS build keeps the
++shared frontend. Use `dpu-layers=1` for a single-layer comparison.
++
++**Device retest pending.** With screen capture and mirroring off, play two
++distinct native videos side by side, then in picture-in-picture, and move the
++pointer. Compare the counters over each interval.
++
++- `[planes in]` shows which slots received new surfaces and how many YUV
++  requests were accepted. An unchanged YUV count can mean the application
++  or compositor already combined the videos.
++- `[planes out] desktop_pair_cursor` increases only on a confirmed frame
++  with a panel-sized RGB layer, two distinct video backings and a small top
++  RGB plane on slot 3. `active=f yuv=6` is one possible layout. These masks
++  describe the last confirmed frame.
++- `[video store]` counts fenced CPU writeback for updated NV12 and P010
++  planes. Check for increases in `fail` or `stale` and watch `max_us` on
++  high-resolution video.
++
++On sheng, save a sample before and after each scene. Keep these files
++private. The first line contains a boot identifier.
++
++```sh
++(sysctl kern.bootsessionuuid && sysctl -n kern.unixnu_disp_diag) > before.txt
++# Exercise the scene, then run the second capture.
++(sysctl kern.bootsessionuuid && sysctl -n kern.unixnu_disp_diag) > after.txt
++```
++
++On the host, run `python3 scripts/read-dpu9-frames.py before.txt after.txt`.
++Exit 0 requires increases in `latched4`, `four_dual` and `desktop_pair_cursor`.
++Exit 1 means the interval did not establish that combination. Exit 2 means
++the samples cannot be compared. Check `store_fail`, `stale` and the visible
++picture even when the counters confirm the layer combination.
++
++Run the host checks from this repository with the pinned companion
++checkouts in sibling directories. Pass `--gop` and `--kit` to the frontend
++check for other checkout locations.
++
++```sh
++python3 scripts/check-sheng-dpu9-frontend-host.py
++python3 scripts/check-dpu9-planar-host.py
++python3 scripts/check-plane-diag-host.py
++python3 scripts/check-dpu9-video-diag-host.py
++python3 scripts/check-vmm-hide-policy-host.py
++python3 scripts/check-sheng-dp-host.py
++```
+ 
+ ## Setup, CI Build, and Flashing
+ 
+diff --git a/README.zh-CN.md b/README.zh-CN.md
+index 285cd08..d2281a9 100644
+--- a/README.zh-CN.md
++++ b/README.zh-CN.md
+@@ -38,10 +38,47 @@ iPadOS (`27` / `26` / `17`) 近期未维护，仍需测试。
+ `sysctl -n kern.unixnu_disp_diag`，比较 `[dpu9 layers]` 中 **latched**
+ 从零层到四层的各项增量。默认启用 3 层，最高支持 4 层（`dpu-layers=4`），合成器可能把多个窗口合成一张表面。
+ 
++`[dpu9 motion]` 统计成功提交。`flip` 更新地址，`cursor` 移动光标，
++`combined` 在同一次刷新中移动专用光标并切换桌面缓冲区，`video` 移动视频层，
++`full` 完整配置显示通路。`split_crop` 和 `fallback` 是其中的子集。
++提交后可能还在等待面板，请单独检查锁存计数。用 `dpu-layers=4` 测试槽位 3 的专用光标。
++
+ `[dpu9 video]` 统计视频提交和退出视频的过渡帧。提交后，只有 CTL 刷新位清零、
+ 左右两路 DSI 计数都推进，`done` 才会增加。`wait_left` 和 `wait_right`
+ 分别统计单独等待左路和右路的提交次数。`catchup` 记录较慢一路追赶、另一路未动的情况。
+-若停显替换了待确认的刷新，可查看 `superseded`。独立光标和视频缓存写回需要配套的 GOP 前端。
++若停显替换了待确认的刷新，可查看 `superseded`。
++
++在 `26C5035r` 上，sheng 构建脚本会校验固定版本 GopFramebuffer
++`9c23b508` 的两个源文件，只在构建目录内为副本应用补丁。
++升级依赖时，请一并复核补丁和 `scripts/sheng_dpu9_frontend.py` 中的两组摘要。
++iPadOS 继续使用共享前端。可用 `dpu-layers=1` 对照单层模式。
++
++**待实机复测。** 关闭录屏和镜像，使用两路不同的原生视频，分别测试并排和画中画。
++每段测试时移动光标，对比前后计数。
++
++- `[planes in]` 显示各槽位的表面更新与 YUV 请求接收情况。若 YUV 计数没有增加，
++  视频可能已被应用或合成器合并。
++- `[planes out] desktop_pair_cursor` 只在同一帧确认显示覆盖内屏的 RGB 层、两块独立
++  视频缓冲区和第 3 号槽位的小型顶层 RGB 表面后增加。掩码记录最后确认的一帧，
++  `active=f yuv=6` 是其中一种布局。
++- `[video store]` 记录等待生产者完成后对更新的 NV12、P010 视频平面的写回。
++  检查 `fail`、`stale` 的增量和高分辨率播放时的 `max_us`。
++
++在平板上为每个场景各采集一对样本。首行包含本次启动的标识，请勿公开原始文件。
++
++```sh
++(sysctl kern.bootsessionuuid && sysctl -n kern.unixnu_disp_diag) > before.txt
++# 完成本段测试后再运行下一行。
++(sysctl kern.bootsessionuuid && sysctl -n kern.unixnu_disp_diag) > after.txt
++```
++
++在主机上运行 `python3 scripts/read-dpu9-frames.py before.txt after.txt`。
++退出码 0 表示 `latched4`、`four_dual` 和 `desktop_pair_cursor` 均有增加。
++退出码 1 表示本段没有确认这一组合，2 表示样本不可比较。
++即使确认了层数，也要检查 `store_fail`、`stale` 和实际画面。
++
++[主机检查命令](README.md#checking-internal-display-layers)使用相邻目录中的固定版本依赖。
++也可用 `--gop` 和 `--kit` 指定前端测试的依赖路径。
+ 
+ ## 构建、CI 与刷入教程
+ 
+diff --git a/package/BootDiagExport.c b/package/BootDiagExport.c
+index 9ae28c8..1e61c8e 100644
+--- a/package/BootDiagExport.c
++++ b/package/BootDiagExport.c
+@@ -1362,6 +1362,8 @@ extern volatile uint32_t native_legacy_scan_return[3] __attribute__((weak_import
+ extern volatile uint64_t native_legacy_e1_stats[16] __attribute__((weak_import));
+ extern volatile uint64_t native_legacy_c2_stats[8] __attribute__((weak_import));
+ extern volatile uint32_t native_legacy_direct[14] __attribute__((weak_import));
++extern volatile uint32_t native_legacy_plane_stats[28] __attribute__((weak_import));
++extern volatile uint64_t native_legacy_video_store[8] __attribute__((weak_import));
+ extern volatile uint32_t native_adreno_method_stats[22][4] __attribute__((weak_import));
+ extern volatile uint64_t native_adreno_submit_us[8] __attribute__((weak_import));
+ extern volatile uint32_t native_adreno_bo_memory[8] __attribute__((weak_import));
+@@ -1381,6 +1383,7 @@ extern volatile int32_t native_dpu9_stats[8] __attribute__((weak_import));
+ extern volatile uint32_t native_dpu9_ubwc_diag[10] __attribute__((weak_import));
+ extern volatile uint32_t native_dpu9_live_diag[16] __attribute__((weak_import));
+ extern uint32_t native_dpu9_layer_stats[2][5] __attribute__((weak_import));
++extern uint32_t native_dpu9_motion_stats[7] __attribute__((weak_import));
+ extern uint32_t native_dpu9_video_stats[15] __attribute__((weak_import));
+ extern volatile int32_t native_dpu9_ubwc_mode __attribute__((weak_import));
+ extern unsigned sheng_thermal_row(unsigned index, char *row, unsigned size) __attribute__((weak_import));
+@@ -1461,6 +1464,26 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
+     const volatile uint32_t *d = native_legacy_direct;
+     DD_PUT(f_dir, d[0], d[1], d[2], d[3], d[4], d[0] ? d[5] / d[0] : 0, d[6], d[7], d[8], d[9], d[10], d[11], d[12], d[13]);
+   }
++  if (&native_legacy_video_store) {
++    static const char f_store[] BL_DC_STR =
++      "[video store] nv12=%llu p010=%llu inherit=%llu fail=%llu bytes=%llu total_us=%llu max_us=%llu stale=%llu\n";
++    unsigned long long store[8];
++    for (unsigned i = 0; i < 8; ++i)
++      store[i] = __atomic_load_n(&native_legacy_video_store[i], __ATOMIC_RELAXED);
++    DD_PUT(f_store, store[0], store[1], store[2], store[3], store[4], store[5], store[6], store[7]);
++  }
++  if (&native_legacy_plane_stats) {
++    static const char f_proposals[] BL_DC_STR =
++      "[planes in] update=%u/%u/%u/%u yuv=%u/%u/%u/%u accepted_yuv=%u rejected_yuv=%u reject=%u/%u/%u/%u detail=%u/%u/%u/%u/%u valid3=%u valid4=%u\n";
++    static const char f_effective[] BL_DC_STR =
++      "[planes out] dual=%u three_yuv=%u four_yuv=%u four_dual=%u desktop_pair_cursor=%u cursor=%u active=%x yuv=%x\n";
++    uint32_t p[28];
++    for (unsigned i = 0; i < 28; ++i)
++      p[i] = __atomic_load_n(&native_legacy_plane_stats[i], __ATOMIC_RELAXED);
++    DD_PUT(f_proposals, p[0], p[1], p[2], p[3], p[4], p[5], p[6], p[7], p[8], p[9], p[10], p[11],
++           p[12], p[13], p[14], p[15], p[16], p[17], p[18], p[19], p[20]);
++    DD_PUT(f_effective, p[21], p[22], p[23], p[24], p[26], p[25] & 15u, (p[25] >> 4) & 15u, (p[25] >> 8) & 15u);
++  }
+   if (&native_legacy_swapstat) {
+     static const char f_sw[] BL_DC_STR =
+       "[swap stats] validated=%u kicks=%u in_flight=%u not_ready=%u no_head=%u latch=%u fence_waits=%u copy=%u blank=%u flips=%u latches=%u retires=%u slow=%u longest=%uus max_depth=%u\n";
+@@ -1485,6 +1508,14 @@ static int unixnu_disp_diag SYSCTL_HANDLER_ARGS {
+       const volatile uint32_t *v = native_dpu9_live_diag;
+       DD_PUT(f_live, v[0], v[1], v[2], v[3], v[4], v[5], v[6], v[7], v[8], v[9], v[10], v[11], v[12], v[13], v[14], v[15]);
+     }
++    if (&native_dpu9_motion_stats) {
++      static const char f_motion[] BL_DC_STR =
++        "[dpu9 motion] flip=%u cursor=%u combined=%u full=%u split_crop=%u fallback=%u video=%u\n";
++      uint32_t m[7];
++      for (unsigned i = 0; i < 7; ++i)
++        m[i] = __atomic_load_n(&native_dpu9_motion_stats[i], __ATOMIC_RELAXED);
++      DD_PUT(f_motion, m[0], m[1], m[2], m[3], m[4], m[5], m[6]);
++    }
+     if (&native_dpu9_video_stats) {
+       static const char f_video[] BL_DC_STR =
+         "[dpu9 video] armed=%u done=%u exit=%u skew=%u wait_left=%u wait_right=%u catchup=%u unavailable=%u reset=%u wait_both=%u periods=%u/%u/%u/%u superseded=%u\n";
+diff --git a/package/BootWatchdogPolicy.c b/package/BootWatchdogPolicy.c
+index 0eda622..6342923 100644
+--- a/package/BootWatchdogPolicy.c
++++ b/package/BootWatchdogPolicy.c
+@@ -91,6 +91,8 @@ char PE_builtin_boot_args[]="owner-staged-apps=1 owner-dataprotect=1 uefi-watchd
+     "sched_preemption_disable_debug_mode=0 interrupt-masked-debug-mode=0 validation_disables=0x11040"
+ #if XNU_TARGET_OS_OSX
+     " timebase-user=1 cs-lazy=1 keyboard-lone=1 armcpu-edge=1 boot-payload-release=1 thermal=1 thermal-ms=100 thermal-level=1 cpufreq-boost=1 board-clock=7 gpu-pool=0 acm_fastsim=1 exec-env=iconservicesagent:CI_ENABLE_MPS=0 vmm-hide=adid,fairplayd,fairplaydeviceidentityd,akd,corebrightnessd,apsd,identityservicesd,imagent,AirPlayXPCHelper,AirPlayUIAgent,sharingd,rapportd,ControlCenter,wifip2pd,Weather,WeatherWidget"
++    // The physical panel uses the macOS GPLite path for independent video and cursor planes.
++    ",WindowServer"
+     " gpu-owned-coherent=1 gpu-bundle-system=1 disable-watchdogd=1 offline-legacy-cpu-present=1 platform-sleep=1 gop-timed-present=1 kernel_stack_pages=2"
+ #endif
+     ;
+diff --git a/package/ShengDpu9Backend.cpp b/package/ShengDpu9Backend.cpp
+index 6a42a55..f4371da 100644
+--- a/package/ShengDpu9Backend.cpp
++++ b/package/ShengDpu9Backend.cpp
+@@ -28,6 +28,9 @@
+ #include <string.h>
+ 
+ #include "NativeDpuBackend.h"
++#if defined(SHENG_DPU_PHYSICAL_DISPLAY) && SHENG_DPU_PHYSICAL_DISPLAY
++#include "display/ShengDpu9Motion.h"
++#endif
+ #include "dpu/Sm8550Dpu9Catalog.h"
+ #include "dpu/Sm8550Dpu9Planes.h"
+ #include "dpu/Sm8550Dpu9Color.h"
+@@ -39,6 +42,9 @@ extern "C" {
+ // background-only present. These counters persist across standby and restart.
+ uint32_t native_dpu9_layer_stats[2][native_dpu::kMaxLayers + 1u];
+ uint32_t native_dpu9_video_stats[15];
++// Successful presents: address flip, cursor, combined, full. Split-crop
++// and refused fast hints are subsets, not additional frames.
++uint32_t native_dpu9_motion_stats[7];
+ bool sheng_dp_dpu_is_active(void) __attribute__((weak_import));
+ void native_adreno_scanout_released(void) __attribute__((weak_import));
+ bool sheng_display_standby_mmio_ready(void) __attribute__((weak_import));
+@@ -1219,55 +1225,153 @@ static bool validateAndPlan(const Dpu9State &st, const native_dpu::LayerDesc *la
+     return withinLineLimits(layers, layerCount, outPlan);
+ }
+ 
++struct CursorMotion {
++    unsigned layer = native_dpu::kMaxLayers;
++    bool desktopFlip = false;
++    bool splitCrop = false;
++    bool valid() const { return layer < native_dpu::kMaxLayers; }
++};
++
+ #if defined(NATIVE_DPU_HAS_CURSOR_POSITION)
+-// A fresh allocation must prove that a position change leaves every route intact.
+-// Only a single, unscaled cursor DMA rectangle can move without reprogramming fetch.
+-static const sm8550_dpu9::rm::Assign *cursorPositionUpdate(
++static bool sameMotionRoute(const Dpu9State &st, const native_dpu::FetchLayout &fl,
++                            const sm8550_dpu9::rm::Plan &plan) {
++    const auto &prev = st.lastPlan;
++    return st.lmBlendInited && st.hasAppliedBg && st.appliedBg == fl.background &&
++           plan.count == prev.count && plan.activeMask == prev.activeMask &&
++           plan.pipeMask == prev.pipeMask && plan.pipeMask == st.usedPipeMask &&
++           !(plan.pipeMask & ~st.initedPipeMask) && !(plan.pipeMask & kDma45PipeMask) &&
++           !plan.usesMr && !prev.usesMr && !st.usedMrMask;
++}
++
++static bool sameAssignment(const Dpu9State &st, const native_dpu::FetchLayout &fl,
++                           const sm8550_dpu9::rm::Assign &a, const sm8550_dpu9::rm::Assign &b) {
++    return a.pipe == b.pipe && a.slice == b.slice && a.layer == b.layer && a.stage == b.stage &&
++           !a.rect && !b.rect && a.mrMode == sm8550_dpu9::rm::kSolo && a.mrMode == b.mrMode &&
++           bool(st.ubwcPipeMask & (1u << a.pipe)) == fl.ubwc[a.layer].active;
++}
++
++static bool sameBacking(const native_dpu::SurfaceKey &a, const native_dpu::SurfaceKey &b) {
++    return a.iova == b.iova && a.pages == b.pages && a.mappingSerial == b.mappingSerial &&
++           a.anchorPa == b.anchorPa && a.first == b.first && a.middle == b.middle && a.last == b.last;
++}
++
++#if defined(NATIVE_DPU_HAS_DEDICATED_CURSOR) && defined(SHENG_DPU_PHYSICAL_DISPLAY) && SHENG_DPU_PHYSICAL_DISPLAY
++// A translation usually only changes OUT_XY. If the split cuts a different
++// source column, keep both solo pipes and recompute all crop-dependent
++// registers, including the luma/chroma phase and extension taps.
++static uint32_t videoPositionUpdate(const Dpu9State &st, const native_dpu::LayerDesc *layers,
++                                    const native_dpu::FetchLayout &fl, const sm8550_dpu9::rm::Plan &plan,
++                                    uint32_t &cropMask) {
++    const uint32_t changed = shengVideoMotionMask(fl, st.lastLayout);
++    if (!changed || !sameMotionRoute(st, fl, plan)) return 0;
++    for (unsigned l = 0; l < native_dpu::kMaxLayers; ++l) {
++        if (!fl.active[l]) continue;
++        const auto &next = layers[l].surface, &old = st.lastSurface[l];
++        if (!next.first || !old.first || !next.mappingSerial || !old.mappingSerial ||
++            layers[l].mrEligible != st.lastMrEligible[l]) return 0;
++        // A cursor image replacement and a same-address remap both take
++        // the normal path. A rotating video or desktop gets new addresses.
++        if ((l == 3u || next.iova == old.iova) && !sameBacking(next, old)) return 0;
++    }
++    uint32_t routed = 0, left = 0, right = 0;
++    const auto split = st.topo.sliceWidth();
++    const auto spans = [split](const sm8550_dpu9::rm::Assign &a, const native_dpu::Geometry &g) {
++        return g.dx < split && g.dw > split - g.dx && a.oy0 == g.dy && a.oy1 - g.dy == g.dh &&
++               (a.slice ? (a.ox0 == split && a.ox1 - g.dx == g.dw) : (a.ox0 == g.dx && a.ox1 == split));
++    };
++    for (unsigned i = 0; i < plan.count; ++i) {
++        const auto &a = plan.items[i], &b = st.lastPlan.items[i];
++        if (!sameAssignment(st, fl, a, b)) return 0;
++        const auto &g = fl.geom[a.layer], &old = st.lastLayout.geom[a.layer];
++        if (a.ox0 < g.dx || a.oy0 < g.dy || b.ox0 < old.dx || b.oy0 < old.dy ||
++            a.oy0 - g.dy != b.oy0 - old.dy || a.oy1 - g.dy != b.oy1 - old.dy) return 0;
++        const uint32_t bit = 1u << a.layer;
++        if (a.ox0 - g.dx != b.ox0 - old.dx || a.ox1 - g.dx != b.ox1 - old.dx) {
++            if (!(changed & bit) || st.topo.mixers != 2u || a.slice > 1u ||
++                !spans(a, g) || !spans(b, old)) return 0;
++            if (fl.video[a.layer].enabled()) {
++                const uint32_t pipe = 1u << a.pipe;
++                if (!sm8550_dpu9::rm::isVig(a.pipe) || !(st.cscPipeMask & pipe) ||
++                    ((st.ubwcPipeMask | st.cpPipeMask) & pipe)) return 0;
++            } else if (a.layer != 3u || sm8550_dpu9::rm::isVig(a.pipe)) {
++                return 0;
++            }
++            auto &half = a.slice ? right : left;
++            if (half & bit) return 0;
++            half |= bit;
++        }
++        routed |= bit;
++    }
++    if ((changed & ~routed) || left != right) return 0;
++    cropMask = left;
++    return changed;
++}
++#endif
++
++// The allocator must prove all pipes, slices and stages identical. A cursor
++// may move inside an existing split. Entering or leaving the split is a
++// routing change and still requires a complete program.
++static CursorMotion cursorPositionUpdate(
+         const Dpu9State &st, const native_dpu::LayerDesc *layers,
+         const native_dpu::FetchLayout &fl, const sm8550_dpu9::rm::Plan &plan) {
+     const auto &prev = st.lastPlan;
+ #if defined(NATIVE_DPU_HAS_DEDICATED_CURSOR)
+     const unsigned idx = fl.cursorMovedFrom(st.lastLayout, 3u) ? 3u : 1u;
+-    if (idx == 1u && !fl.cursorMovedFrom(st.lastLayout)) return nullptr;
++    if (idx == 1u && !fl.cursorMovedFrom(st.lastLayout)) return {};
+ #else
+     const unsigned idx = 1u;
+-    if (!fl.cursorMovedFrom(st.lastLayout)) return nullptr;
++    if (!fl.cursorMovedFrom(st.lastLayout)) return {};
+ #endif
+     if (fl.geom[idx].sx || fl.geom[idx].sy ||
+         (fl.format[idx] != native_dpu::kFmtBgra8 && fl.format[idx] != 0x26424741u) ||
+-        !st.lmBlendInited || !st.hasAppliedBg || st.appliedBg != fl.background ||
+-        plan.count != prev.count || plan.activeMask != prev.activeMask ||
+-        plan.pipeMask != prev.pipeMask || plan.pipeMask != st.usedPipeMask ||
+-        (plan.pipeMask & ~st.initedPipeMask) || (plan.pipeMask & kDma45PipeMask) ||
+-        plan.usesMr || prev.usesMr || st.usedMrMask) return nullptr;
++        !sameMotionRoute(st, fl, plan)) return {};
+ 
++#if defined(NATIVE_DPU_HAS_DEDICATED_CURSOR) && defined(SHENG_DPU_PHYSICAL_DISPLAY) && SHENG_DPU_PHYSICAL_DISPLAY
++    const bool dedicated = idx == 3u && plan.activeMask == 0x9u && st.topo.mixers == 2u &&
++                           fl.geom[idx].dw <= 256u && fl.geom[idx].dh <= 256u;
++#else
++    constexpr bool dedicated = false;
++#endif
+     // Layout equality deliberately excludes source addresses and mapping generations.
+-    // An address-only flip, even at the same IOVA, can replace any of these keys.
++    // A drag can rotate the desktop buffer at the same time as the pointer moves.
++    // Only the dedicated 0+3 layout may change its full-panel RGB base here.
++    // Rebinding the same IOVA or changing the cursor image stays on the full path.
++    bool rotate = false;
+     for (unsigned l = 0; l < native_dpu::kMaxLayers; ++l) {
+         if (!fl.active[l]) continue;
+         const auto &key = layers[l].surface, &old = st.lastSurface[l];
+-        if (!key.first || !key.mappingSerial || key.iova != old.iova || key.pages != old.pages ||
+-            key.mappingSerial != old.mappingSerial || key.anchorPa != old.anchorPa ||
+-            key.first != old.first || key.middle != old.middle || key.last != old.last ||
+-            layers[l].mrEligible != st.lastMrEligible[l]) return nullptr;
++        if (!key.first || !key.mappingSerial || layers[l].mrEligible != st.lastMrEligible[l]) return {};
++        if (sameBacking(key, old)) continue;
++        const auto &g = fl.geom[l];
++        if (dedicated && l == 0u && old.first && old.mappingSerial && old.iova && key.iova != old.iova &&
++            !fl.video[l].enabled() && !g.scaled() && !g.sx && !g.sy && !g.dx && !g.dy &&
++            g.dw == st.topo.width && g.dh == st.topo.height) {
++            rotate = true;
++            continue;
++        }
++        return {};
+     }
+ 
+-    const sm8550_dpu9::rm::Assign *cursor = nullptr;
++    const auto &g = fl.geom[idx];
++    uint32_t slices = 0, covered = 0;
+     for (unsigned i = 0; i < plan.count; ++i) {
+         const auto &a = plan.items[i], &b = prev.items[i];
+-        if (a.pipe != b.pipe || a.slice != b.slice || a.layer != b.layer || a.stage != b.stage ||
+-            a.rect || b.rect || a.mrMode != sm8550_dpu9::rm::kSolo || a.mrMode != b.mrMode ||
+-            bool(st.ubwcPipeMask & (1u << a.pipe)) != fl.ubwc[a.layer].active) return nullptr;
++        if (!sameAssignment(st, fl, a, b)) return {};
+         if (a.layer == idx) {
+-            if (cursor || sm8550_dpu9::rm::isVig(a.pipe) ||
+-                uint32_t(a.ox1 - a.ox0) != fl.geom[idx].dw || uint32_t(a.oy1 - a.oy0) != fl.geom[idx].dh ||
+-                a.ox1 - a.ox0 != b.ox1 - b.ox0 || a.oy1 - a.oy0 != b.oy1 - b.oy0) return nullptr;
+-            cursor = &a;
++            if (sm8550_dpu9::rm::isVig(a.pipe) || a.slice >= st.topo.mixers ||
++                (slices & (1u << a.slice)) || a.ox0 < g.dx || a.ox1 - g.dx > g.dw ||
++                a.oy0 != g.dy || uint32_t(a.oy1 - a.oy0) != g.dh ||
++                a.oy1 - a.oy0 != b.oy1 - b.oy0) return {};
++            slices |= 1u << a.slice;
++            covered += a.ox1 - a.ox0;
+         } else if (a.ox0 != b.ox0 || a.ox1 != b.ox1 || a.oy0 != b.oy0 || a.oy1 != b.oy1) {
+-            return nullptr;
++            return {};
+         }
+     }
+-    return cursor;
++    if (!slices || covered != g.dw) return {};
++    const bool split = (slices & (slices - 1u)) != 0;
++    if (split && (!dedicated || slices != 3u)) return {};
++    return {idx, rotate, split && g.dx != st.lastLayout.geom[idx].dx};
+ }
+ #endif
+ 
+@@ -1277,26 +1381,46 @@ static void programRec0Position(Dpu9State &st, const sm8550_dpu9::rm::Assign &a)
+                 (uint32_t(a.oy0) << 16) | x);
+ }
+ 
++// Both cursor halves stay on their original, unscaled RGB DMA pipes.
++// Moving the split changes the source crop and pixel-extension request
++// sizes as well as OUT_XY. Image extent, stride and addresses are fixed.
++static void programCursorCrop(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
++                              const native_dpu::Geometry &g) {
++    const uint32_t base = sm8550_dpu9::ssppBase(a.pipe);
++    const uint32_t size = (g.dh << 16) | uint32_t(a.ox1 - a.ox0);
++    st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrcSize, size);
++    st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrcXy, a.ox0 - g.dx);
++    st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppOutSize, size);
++    st.io.wrMdp(st.io.cookie, base + kSsppSwPixExtC0Req, size);
++    st.io.wrMdp(st.io.cookie, base + kSsppSwPixExtC1Req, size);
++    st.io.wrMdp(st.io.cookie, base + kSsppSwPixExtC3Req, size);
++}
++
+ static void programPipeAddresses(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
+-                                 const native_dpu::LayerDesc &L, bool pipeHasMr) {
++                                 const native_dpu::LayerDesc &L, bool pipeHasMr, bool sameFetch = false) {
+     const uint32_t base = sm8550_dpu9::ssppBase(a.pipe);
+     if (a.rect == 1u) {
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc1Addr, L.iova);
+         return;
+     }
++    // A proven same-format REC0 flip retains the zeroed, unused address
++    // registers. Always publish every live address, including UBWC metadata.
++    // The full program still clears stale planes after a format/route change.
+     if (L.video.enabled()) {
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc0Addr, L.iova + L.video.yBase);
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc1Addr, L.iova + L.video.uvBase);
++        if (sameFetch) return;
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc2Addr, 0u);
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc3Addr, 0u);
+     } else if (L.ubwc.active) {
+         // UBWC 4.0: SRC0 = compressed pixel payload, SRC2 = metadata flag buffer.
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc0Addr, L.iova + L.ubwc.pixelOffset);
+-        if (!pipeHasMr) st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc1Addr, 0u);
++        if (!sameFetch && !pipeHasMr) st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc1Addr, 0u);
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc2Addr, L.iova);
+-        st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc3Addr, 0u);
++        if (!sameFetch) st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc3Addr, 0u);
+     } else {
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc0Addr, L.iova);
++        if (sameFetch) return;
+         if (!pipeHasMr) st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc1Addr, 0u);
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc2Addr, 0u);
+         st.io.wrMdp(st.io.cookie, base + sm8550_dpu9::kSsppSrc3Addr, 0u);
+@@ -1304,7 +1428,7 @@ static void programPipeAddresses(Dpu9State &st, const sm8550_dpu9::rm::Assign &a
+ }
+ 
+ static void programPipeRec0(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
+-                            const native_dpu::LayerDesc &L, bool pipeHasMr) {
++                            const native_dpu::LayerDesc &L, bool pipeHasMr, bool videoCrop = false) {
+     initPipeFromVig0Qos(st, a.pipe);
+ 
+     const uint32_t base = sm8550_dpu9::ssppBase(a.pipe);
+@@ -1394,7 +1518,11 @@ static void programPipeRec0(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
+     uint32_t opMode = (isVig ? st.vig0Qos.opModeBase : 0u) | kMdpOpPeOverride;
+     bool isDx = false;
+ 
+-    if (yuv) {
++    if (videoCrop && yuv) {
++        // The validated format, pitch, CSC, transfer and VIG ownership are
++        // unchanged. Share all scaler math and writes with the full path.
++        isDx = L.video.tenBit;
++    } else if (yuv) {
+         if (st.ubwcPipeMask & pBit) resetPipeUbwcState(st, a.pipe);
+         const sm8550_dpu9::Video v{L.video.yBase, L.video.uvBase, L.video.yPitch, L.video.uvPitch,
+                                    L.video.bytes, L.video.matrix, L.video.tenBit, L.video.fullRange, L.video.transfer};
+@@ -1508,7 +1636,7 @@ static void programPipeRec0(Dpu9State &st, const sm8550_dpu9::rm::Assign &a,
+     if (!pipeHasMr) {
+         st.io.wrMdp(st.io.cookie, base + kSsppMultirectOp, 0u);
+     }
+-    programPipeAddresses(st, a, L, pipeHasMr);
++    programPipeAddresses(st, a, L, pipeHasMr, videoCrop && yuv);
+ }
+ 
+ // SmartDMA v2.5 REC1 programming (PadDpuScanout.inc:2792-2816).
+@@ -2088,9 +2216,15 @@ static bool dpu9PresentWithBackground(void *ctx, const native_dpu::LayerDesc *la
+         return false;
+     }
+ 
+-    const sm8550_dpu9::rm::Assign *move = nullptr;
++    uint32_t videoMoves = 0, videoCrops = 0;
++    CursorMotion move{};
+ #if defined(NATIVE_DPU_HAS_CURSOR_POSITION)
+-    if (mayReuse && !reusePlan) move = cursorPositionUpdate(*st, layers, fl, plan);
++    if (mayReuse && !reusePlan) {
++        move = cursorPositionUpdate(*st, layers, fl, plan);
++#if defined(NATIVE_DPU_HAS_DEDICATED_CURSOR) && defined(SHENG_DPU_PHYSICAL_DISPLAY) && SHENG_DPU_PHYSICAL_DISPLAY
++        if (!move.valid()) videoMoves = videoPositionUpdate(*st, layers, fl, plan, videoCrops);
++#endif
++    }
+ #endif
+     initLmBlendStages(*st);
+ 
+@@ -2126,23 +2260,42 @@ static bool dpu9PresentWithBackground(void *ctx, const native_dpu::LayerDesc *la
+     st->blankPendingClear = false;
+     st->io.barrier(st->io.cookie);
+ 
+-    if (reusePlan || move) {
+-        // A cursor move flushes only its DMA pipe. Continue sampling UBWC errors on
+-        // unchanged pipes, without touching their source addresses or mixer state.
++    if (reusePlan || move.valid() || videoMoves) {
++        // A position-only update touches just the cursor DMA. If the desktop
++        // rotated too, arm both slices and the cursor in the same CTL flush.
++        // Keep sampling UBWC errors even on pipes whose addresses did not change.
++#if defined(SHENG_DPU_PHYSICAL_DISPLAY) && SHENG_DPU_PHYSICAL_DISPLAY
++        const bool sameFetch = !plan.usesMr && !st->usedMrMask && !plan.mrPipeMask &&
++            !(plan.pipeMask & kDma45PipeMask) && plan.pipeMask == st->usedPipeMask &&
++            !(plan.pipeMask & ~st->initedPipeMask) && st->hasAppliedBg && st->lmBlendInited;
++#else
++        constexpr bool sameFetch = false;
++#endif
+         uint32_t flushMask = 0u;
+         for (unsigned i = 0; i < plan.count; ++i) {
+             const auto &a = plan.items[i];
+             if (a.rect != 0u) continue;
+-            if (reusePlan) {
++            // Allow a moving movie and freshly decoded pixels in the same
++            // commit. All video and desktop addresses precede the shared flush.
++            const bool addressFlip = reusePlan || videoMoves || (move.desktopFlip && a.layer == 0u);
++            const bool recrop = (videoCrops & (1u << a.layer)) != 0;
++            if (recrop && layers[a.layer].video.enabled()) {
++                programPipeRec0(*st, a, layers[a.layer], false, true);
++                flushMask |= sm8550_dpu9::rm::ctlFlushBit(a.pipe);
++                continue;
++            }
++            if (addressFlip) {
+                 const bool pipeHasMr = (plan.mrPipeMask & (1u << a.pipe)) != 0u;
+-                programPipeAddresses(*st, a, layers[a.layer], pipeHasMr);
+-            } else if (move == &a) {
++                programPipeAddresses(*st, a, layers[a.layer], pipeHasMr, sameFetch);
++            }
++            if (move.layer == a.layer || (videoMoves & (1u << a.layer))) {
++                if (move.splitCrop || recrop) programCursorCrop(*st, a, layers[a.layer].geom);
+                 programRec0Position(*st, a);
+             }
+             if (layers[a.layer].ubwc.active) {
+                 observeAndClearPipeUbwcErrors(*st, a.pipe, true);
+             }
+-            if (reusePlan || move == &a) flushMask |= sm8550_dpu9::rm::ctlFlushBit(a.pipe);
++            if (addressFlip || move.layer == a.layer) flushMask |= sm8550_dpu9::rm::ctlFlushBit(a.pipe);
+         }
+         for (unsigned i = 0; reusePlan && i < plan.count; ++i) {
+             const auto &a = plan.items[i];
+@@ -2190,6 +2343,14 @@ static bool dpu9PresentWithBackground(void *ctx, const native_dpu::LayerDesc *la
+     if (anyUbwc) ++st->ubwcFlips;
+     st->blanked = false;
+     ++st->presents;
++    const unsigned motionKind = reusePlan ? 0u :
++                                videoMoves ? 6u :
++                                move.desktopFlip ? 2u :
++                                move.valid() ? 1u : 3u;
++    __atomic_fetch_add(&native_dpu9_motion_stats[motionKind], 1u, __ATOMIC_RELAXED);
++    if (move.splitCrop || videoCrops)
++        __atomic_fetch_add(&native_dpu9_motion_stats[4], 1u, __ATOMIC_RELAXED);
++    if (motionKind == 3u && fastFlip) __atomic_fetch_add(&native_dpu9_motion_stats[5], 1u, __ATOMIC_RELAXED);
+     st->pendingLayers = activeLayers;
+     ++st->pendingLatchAcks;
+     __atomic_fetch_add(&native_dpu9_layer_stats[0][activeLayers], 1u, __ATOMIC_RELAXED);
+diff --git a/package/ShengExternalDisplay.cpp b/package/ShengExternalDisplay.cpp
+index bed9cbe..73a1b27 100644
+--- a/package/ShengExternalDisplay.cpp
++++ b/package/ShengExternalDisplay.cpp
+@@ -274,6 +274,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
+     bool fenceCaptured;
+ 
+     const OriginalLegacySwapRequest *latchRequest;
++    bool detachedLatch; // the family cleared the request but CTL_1 still owns the flip
+     uint64_t latchStart;
+     uint32_t latchFrameCount;
+ 
+@@ -445,6 +446,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
+         }
+         shownSlot = -1;
+         pendingSlot = -1;
++        detachedLatch = false;
+     }
+ 
+     bool tryStopDpuAndReleaseSlots() {
+@@ -911,7 +913,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
+     }
+ 
+     void checkLatchComplete() {
+-        if (!latchRequest) return;
++        if ((!latchRequest && !detachedLatch) || pendingDpuStop || !connected) return;
+         uint64_t ns = 0;
+         absolutetime_to_nanoseconds(mach_absolute_time() - latchStart, &ns);
+         const bool pending = sheng_dp_dpu_flush_pending();
+@@ -925,6 +927,12 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
+             shownSlot = pendingSlot;
+             pendingSlot = -1;
+         }
++        if (detachedLatch) {
++            detachedLatch = false;
++            transferred = false;
++            kickSwapQueue();
++            return;
++        }
+         const OriginalLegacySwapRequest *req = latchRequest;
+         latchRequest = nullptr;
+         finishTransfer(req);
+@@ -951,7 +959,7 @@ class ShengExternalDisplay : public IOMobileFramebufferLegacy {
+     }
+ 
+     void kickOnce() {
+-        if (!logicalPM || !connected || pendingDpuStop || transferred) return;
++        if (!logicalPM || !connected || pendingDpuStop || detachedLatch || transferred) return;
+         const OriginalLegacySwapRequest *request = pendingSwapRequest();
+         if (!request || !isValidated(request)) return;
+         if (!dispClockReady()) {
+@@ -1279,6 +1287,7 @@ public:
+         nanoseconds_to_absolutetime(1000000000ull / 60u, &vsyncInterval);
+         shownSlot = -1;
+         pendingSlot = -1;
++        detachedLatch = false;
+ 
+         installBootDimensions(activeWidth, activeHeight);
+         if (!installDefaultSurface(activeWidth, activeHeight)) {
+@@ -1391,6 +1400,19 @@ public:
+         return IOMobileFramebufferLegacy::setPowerState(ordinal, device);
+     }
+ 
++#if defined(NATIVE_LEGACY_DIGITAL_MODE_BLOCK) && NATIVE_LEGACY_DIGITAL_MODE_BLOCK
++    IOReturn getDigitalModeBlock(task_t, uint32_t block, uint32_t offset,
++                                 const uint64_t *, uint32_t parameterCount,
++                                 uint8_t *output, size_t length) const override {
++        if (block != 65) return kIOReturnUnsupported;
++        if (offset != 0 || parameterCount != 0 || !output || length != 44) return kIOReturnBadArgument;
++        if (!connected) return kIOReturnNotReady;
++        const uint32_t mode[11] = {0, static_cast<uint32_t>(kExtColorID), activeTimingID};
++        memcpy(output, mode, sizeof(mode));
++        return kIOReturnSuccess;
++    }
++#endif
++
+     IOReturn setDigitalOutMode(uint32_t colorID, uint32_t timingID) override {
+         if (colorID != kExtColorID) return kIOReturnBadArgument;
+         if (timingID < kExtTimingBase || timingID >= kExtTimingBase + modeCount) return kIOReturnBadArgument;
+@@ -1557,22 +1579,36 @@ public:
+         kicking = false;
+     }
+ 
+-    bool cancelSwapsAfterTimeout() override {
++    void resetSwapQueue(bool keepLatch) {
+         if (fenceTimer) fenceTimer->cancelTimeout();
+-        if (latchTimer) latchTimer->cancelTimeout();
++        // A second clear can arrive before the previous flush has finished.
++        detachedLatch = keepLatch && (detachedLatch || latchRequest);
++        if (!detachedLatch) {
++            if (latchTimer) latchTimer->cancelTimeout();
++            pendingSlot = -1;
++        }
+         fenceFor = nullptr;
+         fenceTarget = 0;
+         fenceSince = 0;
+         fenceCaptured = false;
+         latchRequest = nullptr;
+-        pendingSlot = -1;
+         clearValidated();
+         transferred = false;
+-        // On macOS 27.3 slot 470 is are_timings_enabled: returning false matches
+-        // NativeLegacyDisplay/PadExternalDisplay so disp_has_no_clients_gated does not
+-        // reprogram an unplugged external display with a dummy swap.
++    }
++#if defined(NATIVE_LEGACY_CLEAR_SWAP_QUEUE) && NATIVE_LEGACY_CLEAR_SWAP_QUEUE
++    // Slot 470 is also called on a running display. Only slot 471 may drain swaps.
++    bool are_timings_enabled() const override { return false; }
++
++    void clear_up_swap_queue_gated() override {
++        resetSwapQueue(true);
++        IOMobileFramebufferLegacy::clear_up_swap_queue_gated();
++    }
++#else
++    bool cancelSwapsAfterTimeout() override {
++        resetSwapQueue(false);
+         return false;
+     }
++#endif
+ 
+     IOReturn collectCompletionReports(uint32_t swapID, void *, uint32_t *, uint32_t) override {
+         auto self = reinterpret_cast<unsigned char *>(this);
+diff --git a/package/display/GopFramebuffer.patch b/package/display/GopFramebuffer.patch
+new file mode 100644
+index 0000000..3d94d81
+--- /dev/null
++++ b/package/display/GopFramebuffer.patch
+@@ -0,0 +1,599 @@
++--- a/NativeDpuBackend.h
+++++ b/NativeDpuBackend.h
++@@ -28,6 +28,13 @@
++ static constexpr uint32_t kFmtNv12Full  = 0x34323066U; // '420f' 8-bit NV12 full range
++ static constexpr uint32_t kFmtP010Video = 0x78343230U; // 'x420' 10-bit P010 video range
++ static constexpr uint32_t kFmtP010Full  = 0x78663230U; // 'xf20' 10-bit P010 full range
+++
+++// A board built against an older copy of this header omits the optional bit.
+++#define NATIVE_DPU_HAS_CURSOR_POSITION 1
+++#define NATIVE_DPU_HAS_OPAQUE_RGB_BASE 1
+++#define NATIVE_DPU_HAS_WAKE_COUNTERS 1
+++#define NATIVE_DPU_HAS_DEDICATED_CURSOR 1
+++#define NATIVE_DPU_HAS_VIDEO_CPU_STORE 1
++
++ // Capability bits advertised by a registered DPU backend.
++ enum CapBits : uint64_t {
++@@ -44,6 +51,20 @@
++     kCapDynamicRefresh    = 1ULL << 10,
++     kCapVfpDcs            = 1ULL << 11,
++     kCapDefaultMultiLayer = 1ULL << 12, // verified multi-layer backend: default dpu-layers to 4 (dpu-layers=1 opts out)
+++    // ABI v2 presentWithBackground may receive fastFlip for a cursor move.
+++    // The provider must revalidate all mappings and routing before reusing registers.
+++    kCapCursorPosition = 1ULL << 13,
+++    // An unscaled RGB layer zero covering the output hides the border
+++    // regardless of pixel alpha. No ABI layout or callback change.
+++    kCapOpaqueRgbBase = 1ULL << 14,
+++    // Both scanout interfaces must advance before confirming a wake frame.
+++    kCapWakeCounters = 1ULL << 15,
+++    // Four ordered planes, with an independent topmost RGB cursor. In
+++    // narrower modes cursor updates continue to use the shared second plane.
+++    kCapDedicatedCursor = 1ULL << 16,
+++    // A non-coherent video fetcher needs a CPU store to the point of
+++    // coherency for updated linear planes. Does not replace producer fences.
+++    kCapVideoCpuStore = 1ULL << 17,
++ };
++
++ // Fence query status codes returned by querySurfaceFences.
++@@ -123,7 +144,7 @@
++         if (p.element != sample || p.width < w || p.height < h || (p.row & 15ULL) ||
++             (p.offset & 63ULL) || p.row > 65535ULL || w * sample > p.row ||
++             p.offset < end || p.offset >= bytes || !p.size || p.size > bytes - p.offset ||
++-            (h - 1ULL) * p.row + w * sample > p.size)
+++            h * p.row > p.size)
++             return false;
++         end = p.offset + p.size;
++     }
++@@ -192,11 +213,30 @@
++
++     bool matches(const FetchLayout &o) const
++     {
+++        return matchesLayout(o, kMaxLayers);
+++    }
+++
+++    bool cursorMovedFrom(const FetchLayout &o, unsigned index = 1u) const
+++    {
+++        return (index == 1u || index == 3u) && active[0] && active[index] &&
+++               !geom[index].scaled() && !ubwc[index].active && !video[index].enabled() &&
+++               (geom[index].dx != o.geom[index].dx || geom[index].dy != o.geom[index].dy) &&
+++               matchesLayout(o, index);
+++    }
+++
+++private:
+++    bool matchesLayout(const FetchLayout &o, unsigned moving) const
+++    {
++         if (background != o.background) return false;
++         for (unsigned i = 0; i < kMaxLayers; ++i) {
++             if (active[i] != o.active[i]) return false;
++             if (!active[i]) continue;
++-            if (stride[i] != o.stride[i] || !(geom[i] == o.geom[i]) ||
+++            Geometry g = geom[i];
+++            if (i == moving) {
+++                g.dx = o.geom[i].dx;
+++                g.dy = o.geom[i].dy;
+++            }
+++            if (stride[i] != o.stride[i] || !(g == o.geom[i]) ||
++                 format[i] != o.format[i] || transfer[i] != o.transfer[i])
++                 return false;
++             const auto &u = ubwc[i], &v = o.ubwc[i];
++@@ -208,7 +248,7 @@
++             if (a.enabled() != b.enabled() ||
++                 (a.enabled() && (a.yBase != b.yBase || a.uvBase != b.uvBase ||
++                                  a.yPitch != b.yPitch || a.uvPitch != b.uvPitch ||
++-                                 a.matrix != b.matrix || a.tenBit != b.tenBit ||
+++                                 a.bytes != b.bytes || a.matrix != b.matrix || a.tenBit != b.tenBit ||
++                                  a.fullRange != b.fullRange || a.transfer != b.transfer)))
++                 return false;
++         }
++@@ -429,4 +469,6 @@
++ const NativeDpuBackendOps *native_dpu_active_backend(void) __attribute__((weak_import));
++ bool native_dpu_scanout_busy(uint64_t surfaceKey) __attribute__((weak_import));
++ void native_dpu_scanout_released(void) __attribute__((weak_import));
++-}
+++// Board-only hook. A zero sample cannot confirm a frame on either interface.
+++uint64_t native_dpu_wake_counters(const NativeDpuBackendOps *ops);
+++}
++--- a/NativeLegacyDisplay.cpp
+++++ b/NativeLegacyDisplay.cpp
++@@ -13,4 +13,5 @@
++ #include "NativeTimedPresent.h"
++ #include "NativeDpuBackend.h"
+++#include "ShengDpu9Motion.h"
++ #include <IOKit/IOLib.h>
++ #include <IOKit/IOLocks.h>
++@@ -169,6 +170,8 @@
++ extern "C" { volatile uint32_t native_legacy_frame_lag[8]; }
++ /* Wave 3 R3-1 (2-stage PLL-aware latchTimer): [0] coarse_sleeps, [1] fine_polls, [2] coarse_overshoots. */
++ extern "C" { volatile uint64_t native_legacy_latch_stats[3]; }
+++extern "C" { volatile uint32_t native_legacy_plane_stats[28]; }
+++extern "C" { volatile uint64_t native_legacy_video_store[8]; }
++
++ static inline uint16_t obs5Crc12(uint64_t top36) {
++     uint16_t crc = 0;
++@@ -462,7 +465,7 @@
++ static bool nativeReadSurfaceVideo(OSObject *surface,uint32_t format,const native_dpu::Geometry &geom,native_dpu::VideoInfo &video) {
++     if(!nativeYuvPlaneBindingsPresent() || !surface || native_legacy_surface_planes(surface)!=2u)return false;
++     IOMemoryDescriptor *mem=native_legacy_surface_descriptor(surface);
++-    if(!mem || !mem->metaCast("IOMemoryDescriptor"))return false;
+++    if(!mem || !mem->metaCast("IOMemoryDescriptor") || (mem->getFlags()&kIOMemoryRemote))return false;
++     const uint64_t bytes=native_legacy_surface_allocation(surface);
++     if(bytes>mem->getLength() || mem->getLength()>(64ull<<20))return false;
++     native_dpu::VideoPlane planes[2]={};
++@@ -850,6 +853,7 @@
++         native_dpu::VideoInfo video;
++         native_dpu::UbwcInfo ubwc;
++     };
+++#include "ShengDpu9Planes.inc"
++     struct ValidatedPlan {
++         const OriginalLegacySwapRequest *request;
++         uint64_t validatedAtUs;
++@@ -877,6 +881,13 @@
++         static constexpr unsigned kMaxSlots=native_dpu::kMaxDirectSlots;
++         unsigned maxLayers;
++         uint32_t slotMask;
+++        bool dedicatedCursor;
+++        unsigned cursorIndex() const {return dedicatedCursor && maxLayers==4u?3u:1u;}
+++        // LRU changes on cache hits. A mapping serial changes only on remap.
+++        uint64_t mappingSerial[kMaxSlots];
+++        bool needsWakeFrame, pendingWakeFrame;
+++        uint64_t pendingWakeCounters;
+++        const NativeDpuBackendOps *wakeProvider;
++         bool yuvEnabled;
++         bool ubwcEnabled;
++         bool fp16Enabled;
++@@ -1161,6 +1172,9 @@
++         for(unsigned l=0;l<native_dpu::kMaxLayers;++l){ml->pendingSlots[l]=-1;ml->stagedSlots[l]=-1;}
++         ml->allocatingSlotMask=0u;
++         ml->pendingHasCounter=false;
+++        if(ml->pendingWakeFrame)ml->needsWakeFrame=true;
+++        ml->pendingWakeFrame=false;
+++        ml->wakeProvider=nullptr;
++         ml->pendingActiveCount=0u;
++         ml->activeRequest=nullptr;
++     }
++@@ -1421,49 +1435,11 @@
++         return false;
++ #endif
++     }
++-    uint32_t desiredDirectLayers(const NativeDpuBackendOps **outOps=nullptr) const {
++-        if(outOps)*outOps=nullptr;
++-        unsigned mode=2;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));
++-        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary)return 1u;
++-        const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
++-        if(!ops || !(ops->capabilities & native_dpu::kCapMultiLayer))return 1u;
++-        unsigned dpuLayers=0;
++-        const bool hasDpuLayersArg=PE_parse_boot_argn("dpu-layers",&dpuLayers,sizeof(dpuLayers));
++-        if(!hasDpuLayersArg)dpuLayers=nativeDpuBackendDefaultLayers(ops);
++-        if(dpuLayers>native_dpu::kMaxLayers)dpuLayers=native_dpu::kMaxLayers;
++-        if(dpuLayers<1u)dpuLayers=1u;
++-        if(outOps)*outOps=ops;
++-        return dpuLayers;
++-    }
++-    void publishInitialLayerProperties() {
++-        const NativeDpuBackendOps *ops=nullptr;
++-        const uint32_t layers=desiredDirectLayers(&ops);
++-        if(layers>1u && ops) {
++-            OSDictionary *dict=OSDictionary::withCapacity(1);
++-            OSNumber *count=OSNumber::withNumber(uint64_t(layers),32);
++-            if(dict && count && dict->setObject("MaxNumLayers",count))setProperty("IOMFBNumLayers",dict);
++-            OSSafeReleaseNULL(count);OSSafeReleaseNULL(dict);
++-            setProperty("IOMFBDisableFlip",kOSBooleanTrue);
++-#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++-            // QuartzCore reads "CursorPlane" when CADeviceIsVirtualized == 1 (vmm-present);
++-            // without it cursor_plane stays 0 and WindowServer submits the cursor on layer 0,
++-            // overwriting the desktop surface.
++-            setProperty("CursorPlane",1ULL,32);
++-#endif
++-            if(&native_dpu_ubwc_ready && native_dpu_ubwc_ready()) {
++-                constexpr uint64_t kMaxComp=64ULL<<20;
++-                setProperty("IOMFBMaxCompressedSizeInBytes",kMaxComp,64);
++-                setProperty("IOMFBCompressionSupport",1ULL,32);
++-                setProperty("IOMFBAsyncRGBCompressionSupport",0ULL,32);
++-            }
++-        } else {
++-            publishOneLayer();
++-        }
++-    }
+++#include "ShengDpu9Layers.inc"
++     void startDirect() {
++         unsigned mode=2;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));
++         if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state || !(native_ufs_dpu_state>>31) || !primary) {
++-            publishOneLayer();return;
+++            publishSingleLayerFallback();return;
++         }
++         IODeviceMemory *memory=IODeviceMemory::withRange(0xae01000,0x8f000);
++         mdpMap=memory?memory->map(kIOMapAnywhere|kIOMapInhibitCache):nullptr;
++@@ -1477,7 +1453,7 @@
++             if(addedLatch)loop->removeEventSource(latchTimer);
++             if(addedFence)loop->removeEventSource(fenceTimer);
++             OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
++-            publishOneLayer();return;
+++            publishSingleLayerFallback();return;
++         }
++         mdp=reinterpret_cast<volatile uint32_t *>(mdpMap->getVirtualAddress());
++         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
++@@ -1494,10 +1470,7 @@
++         // Multi-layer gating: requires active backend with kCapMultiLayer and effective dpu-layers > 1.
++         // Backends without kCapDefaultMultiLayer (e.g. UniXNU-sheng v1) default to 1 layer when dpu-layers is unset;
++         // verified backends with kCapDefaultMultiLayer default to 4 layers (dpu-layers=1 remains a boot-arg kill-switch).
++-        unsigned dpuLayers=0;
++-        const bool hasDpuLayersArg=PE_parse_boot_argn("dpu-layers",&dpuLayers,sizeof(dpuLayers));
++-        if(!hasDpuLayersArg)dpuLayers=(backendActive && ops)?nativeDpuBackendDefaultLayers(ops):1u;
++-        if(dpuLayers>native_dpu::kMaxLayers)dpuLayers=native_dpu::kMaxLayers;
+++        const unsigned dpuLayers=backendActive?backendLayerCount(ops):1u;
++         const bool wantMulti=backendActive && ops && (ops->capabilities & native_dpu::kCapMultiLayer) && dpuLayers>1u;
++         const uint32_t pagesCap=wantMulti?native_dpu::kMaxSlotPages:8192u;
++         directPages=static_cast<uint64_t *>(IOMallocData(size_t(pagesCap)*sizeof(uint64_t)));
++@@ -1508,7 +1481,7 @@
++             loop->removeEventSource(fenceTimer);
++             OSSafeReleaseNULL(mdpMap);OSSafeReleaseNULL(latchTimer);OSSafeReleaseNULL(fenceTimer);
++             mdp=nullptr;
++-            publishOneLayer();return;
+++            publishSingleLayerFallback();return;
++         }
++         directPagesCap=pagesCap;
++         if(wantMulti) {
++@@ -1516,9 +1489,10 @@
++             IOSimpleLock *lock=state?IOSimpleLockAlloc():nullptr;
++             if(state && lock) {
++                 state->maxLayers=dpuLayers;
+++                state->dedicatedCursor=useDedicatedCursor(dpuLayers,ops->capabilities);
++                 state->slotMask=nativeDpuBackendSlotMask(ops,true);
++-                state->ubwcEnabled=(&native_dpu_ubwc_ready && native_dpu_ubwc_ready());
++-                state->yuvEnabled=((ops->capabilities & native_dpu::kCapYuvNv12P010)!=0) && nativeYuvPlaneBindingsPresent();
+++                state->ubwcEnabled=canCompress(ops->capabilities);
+++                state->yuvEnabled=canRouteVideo(ops->capabilities);
++                 state->fp16Enabled=((ops->capabilities & native_dpu::kCapFp16Rgha)!=0);
++                 state->tenBitEnabled=((ops->capabilities & native_dpu::kCap10BitL10r)!=0);
++                 state->planLock=lock;
++@@ -1532,10 +1506,10 @@
++             } else {
++                 if(lock)IOSimpleLockFree(lock);
++                 if(state)IOFree(state,sizeof(MultiLayerState));
++-                publishOneLayer();
+++                publishSingleLayerFallback();
++             }
++         } else {
++-            publishOneLayer();
+++            publishSingleLayerFallback();
++         }
++         unsigned sfMode=1;PE_parse_boot_argn("gop-surface-fence",&sfMode,sizeof(sfMode));
++         gopSurfaceFence=(sfMode!=0);
++@@ -1700,17 +1674,35 @@
++         if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(true);
++     }
++     // Multi-layer DPU backend flip: never falls back to linear 2-pipe kVig[2] when count > 1 or non-linear/scaled/sub-rect.
++-    bool flipLayers(const native_dpu::LayerDesc *layers,uint32_t count,uint32_t background) {
+++#include "ShengDpu9Video.inc"
+++    bool flipLayers(const native_dpu::LayerDesc *layers,uint32_t count,uint32_t background,
+++                    const int *slots=nullptr,const ValidatedPlan *plan=nullptr) {
++         if(!backendActive || !layers || count>native_dpu::kMaxLayers)return false;
++         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
++         if(!ops || (!ops->present && !(nativeDpuBackendHasV2(ops) && ops->presentWithBackground)))return false;
++         bool anyActive=false;
++         for(uint32_t i=0;i<count;++i)if(layers[i].active){anyActive=true;break;}
++         const auto fl=native_dpu::FetchLayout::fromLayers(layers,count,background);
++-        const bool fastFlip=anyActive && hasBackendLayout && fl.matches(lastBackendLayout);
++-        if(!fastFlip && ops->canScanout && anyActive && !ops->canScanout(ops->context,layers,count)) {
+++        const bool redraw=ml && ml->needsWakeFrame && anyActive && !systemSleepingNow();
+++        const bool reuse=anyActive && hasBackendLayout && !redraw;
+++        const bool same=reuse && fl.matches(lastBackendLayout);
+++        // A moving cursor can cross a mixer seam. Recheck routing even for a position hint.
+++        if(!same && ops->canScanout && anyActive && !ops->canScanout(ops->context,layers,count)) {
++             hasBackendLayout=false;
++             return false;
+++        }
+++        const bool fastFlip=same || (reuse && nativeDpuBackendHasV2(ops) && ops->presentWithBackground &&
+++            (ops->capabilities & native_dpu::kCapCursorPosition) &&
+++            (fl.cursorMovedFrom(lastBackendLayout,ml?ml->cursorIndex():1u) ||
+++             ((ops->capabilities & native_dpu::kCapDedicatedCursor) &&
+++              shengVideoMotionMask(fl,lastBackendLayout))));
+++        for(unsigned i=0;i<count;++i) {
+++            if(!layers[i].active || !layers[i].video.enabled())continue;
+++            if(!(ops->capabilities & native_dpu::kCapVideoCpuStore) || !prepareVideo(ops,layers,count,slots,plan)) {
+++                hasBackendLayout=false;
+++                return false;
+++            }
+++            break;
++         }
++         const bool ok=(nativeDpuBackendHasV2(ops) && ops->presentWithBackground)
++             ? ops->presentWithBackground(ops->context,layers,count,background,fastFlip,nullptr)
++@@ -1722,6 +1714,13 @@
++         shownStride=(count>0 && layers[0].active)?layers[0].stride:0u;
++         lastBackendLayout=fl;
++         hasBackendLayout=anyActive;
+++        if(ml) {
+++            ml->pendingWakeFrame=redraw;
+++            if(redraw)ml->needsWakeFrame=false;
+++            ml->wakeProvider=(redraw && (ops->capabilities & native_dpu::kCapWakeCounters))?ops:nullptr;
+++            // Sample *after* CTL was written. A pre-submit vblank cannot satisfy this wait.
+++            ml->pendingWakeCounters=ml->wakeProvider?native_dpu_wake_counters(ops):0ull;
+++        }
++         if(gopHwVblank && &sheng_dpu_vblank_arm)sheng_dpu_vblank_arm(true);
++         return true;
++     }
++@@ -1844,6 +1843,7 @@
++         const uint64_t midPa=count?directPages[count/2]:0;
++         const uint64_t lastPa=count?directPages[count-1]:0;
++         slot={surface,memory,compMem,iova,count,directClock,firstPa,midPa,lastPa,anchorPa,ubwc};
+++        if(ml)ml->mappingSerial[pick]=directClock;
++         if(ml && anchorPa && !(anchorPa&0xfff))mlSetSlotAnchor(unsigned(pick),surface,memory,anchorPa);
++         if(&native_dpu_set_scanout_slot)native_dpu_set_scanout_slot(unsigned(pick),anchorPa);
++         native_legacy_direct[1]=native_legacy_direct[1]+1;
++@@ -1894,7 +1894,7 @@
++                 const DirectSlot &ds=pool[s];
++                 keys[keyCount++]={ds.physical,ds.midPhysical,ds.lastPhysical,ds.iova,
++                     ds.pages?ds.pages:(ds.memory?uint32_t((ds.memory->getLength()+4095)/4096):0u),
++-                    ds.used,ds.anchorPhysical};
+++                    ml?ml->mappingSerial[s]:ds.used,ds.anchorPhysical};
++             }
++             if(keyCount==0u){*outE1={};fenceFor=nullptr;return true;}
++             uint32_t bStatus=0;
++@@ -2422,7 +2422,15 @@
++         const uint32_t flush=mdp?mdp[kCtlFlush/4]:0u;
++         const NativeDpuBackendOps *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
++         bool counterPending=false;
++-        if(ml && ml->pendingHasCounter && nativeDpuBackendHasV2(ops) && ops->frameCounter) {
+++        const bool splitWake=ml && ml->pendingWakeFrame && ml->wakeProvider;
+++        if(splitWake) {
+++            const uint64_t start=ml->pendingWakeCounters;
+++            const uint64_t cur=(ops==ml->wakeProvider)?native_dpu_wake_counters(ops):0ull;
+++            const int32_t left=int32_t(uint32_t(cur)-uint32_t(start));
+++            const int32_t right=int32_t(uint32_t(cur>>32)-uint32_t(start>>32));
+++            if(!start || !cur || left<0 || right<0)ml->pendingWakeCounters=cur;
+++            counterPending=!start || !cur || left<=0 || right<=0;
+++        } else if(ml && ml->pendingHasCounter && nativeDpuBackendHasV2(ops) && ops->frameCounter) {
++             const uint32_t fcNow=ops->frameCounter(ops->context);
++             if(fcNow && fcNow==ml->pendingStartCounter) {
++                 counterPending=true;
++@@ -2435,10 +2443,10 @@
++         // second time after returning true (which would zero armedKeys into shownKeys and fire
++         // scanoutReleased() prematurely while the frame is still being scanned out).
++         bool pending=counterPending;
++-        if(!counterPending || late) {
+++        if(!counterPending || (late && !splitWake)) {
++             if(backendActive && ops && ops->pollLatched) {
++                 uint64_t backendConfirm=0;
++-                pending=!ops->pollLatched(ops->context,&backendConfirm) || counterPending;
+++                pending=!ops->pollLatched(ops->context,&backendConfirm);
++             } else if(!counterPending) {
++                 pending=(flush&0x3)!=0;
++             }
++@@ -2582,6 +2590,9 @@
++             ml->pendingActiveCount=0u;
++             mlUnlock(st);
++             shownSlot=ml->shownSlots[0];
+++            ml->pendingWakeFrame=false;
+++            ml->wakeProvider=nullptr;
+++            observeShengLatch();
++             pendingSlot=-1;
++         } else {
++             shownSlot=pendingSlot;pendingSlot=-1;
++@@ -3352,6 +3363,7 @@
++     }
++     void notifyStandbyIfStillBlanked(const OriginalLegacySwapRequest *completedBlank) {
++         if(panelPowerOff || (__atomic_load_n(&gPanelBlanked,__ATOMIC_ACQUIRE) && !queueHasNonBlankAfter(completedBlank))) {
+++            if(ml)ml->needsWakeFrame=true;
++             standbyRequested=true;
++             displayAwakeConfirmed=false;
++             notifyStandbyLocked(true);
++@@ -3752,6 +3764,7 @@
++             StandbySpinGuard lguard(lifecycleLock);
++             __atomic_store_n(&lifecycleState,kLifeStopped,__ATOMIC_RELEASE);
++         }
+++        OSSafeReleaseNULL(singleLayerLimit);
++         IOMobileFramebufferLegacy::free();
++     }
++     static void asyncStopFinalizeEntry(thread_call_param_t p0,thread_call_param_t) {
++@@ -4046,70 +4059,6 @@
++         }
++         return true;
++     }
++-    // CoreAnimation reads how many layers the display scans out from IOMFBNumLayers (MaxNumLayers). Without the property it may hand a
++-    // full-screen layer (an app's Metal layer) to the display as a detached layer of its own, copied through the IOSurfaceAccelerator
++-    // scaler, which does not exist here (backboardd aborts: "Failed to create IOSurfaceAccelerator"). This display scans out one layer
++-    // unless a verified multi-layer DPU backend activates (publishMultiLayerProperties).
++-    void publishOneLayer() {
++-        OSDictionary *layers=OSDictionary::withCapacity(2);
++-        OSNumber *count=OSNumber::withNumber(1ULL,32);
++-        OSNumber *full=OSNumber::withNumber(1ULL,32);
++-        if(layers && count && full && layers->setObject("MaxNumLayers",count) && layers->setObject("FullFrameRequired",full))setProperty("IOMFBNumLayers",layers);
++-        OSSafeReleaseNULL(full);OSSafeReleaseNULL(count);OSSafeReleaseNULL(layers);
++-#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++-        removeProperty("CursorPlane");
++-#endif
++-    }
++-    void publishMultiLayerProperties() {
++-        if(!ml)return;
++-        OSDictionary *layers=OSDictionary::withCapacity(1);
++-        OSNumber *count=OSNumber::withNumber(uint64_t(ml->maxLayers),32);
++-        if(layers && count && layers->setObject("MaxNumLayers",count))setProperty("IOMFBNumLayers",layers);
++-        OSSafeReleaseNULL(count);OSSafeReleaseNULL(layers);
++-        setProperty("IOMFBDisableFlip",kOSBooleanTrue);
++-#if defined(NATIVE_LEGACY_MACOS) && NATIVE_LEGACY_MACOS
++-        setProperty("CursorPlane",1ULL,32);
++-#endif
++-        if(ml->ubwcEnabled) {
++-            constexpr uint64_t kMaxComp=64ULL<<20;
++-            setProperty("IOMFBMaxCompressedSizeInBytes",kMaxComp,64);
++-            setProperty("IOMFBCompressionSupport",1ULL,32);
++-            setProperty("IOMFBAsyncRGBCompressionSupport",0ULL,32);
++-            if(OSDictionary *srcOrig=OSDynamicCast(OSDictionary,getProperty("IOMFBMaxSrcPixels"))) {
++-                if(OSDictionary *srcCopy=OSDictionary::withDictionary(srcOrig)) {
++-                    OSNumber *nBytes=OSNumber::withNumber(kMaxComp,64);
++-                    OSNumber *nComp=OSNumber::withNumber(1ULL,32);
++-                    OSNumber *nAsync=OSNumber::withNumber(0ULL,32);
++-                    if(nBytes && nComp && nAsync &&
++-                       srcCopy->setObject("IOMFBMaxCompressedSizeInBytes",nBytes) &&
++-                       srcCopy->setObject("IOMFBCompressionSupport",nComp) &&
++-                       srcCopy->setObject("IOMFBAsyncRGBCompressionSupport",nAsync)) {
++-                        setProperty("IOMFBMaxSrcPixels",srcCopy);
++-                    }
++-                    OSSafeReleaseNULL(nBytes);OSSafeReleaseNULL(nComp);OSSafeReleaseNULL(nAsync);
++-                    srcCopy->release();
++-                }
++-            }
++-        }
++-        if(ml->yuvEnabled) {
++-            setProperty("IOMFBYUVSupportKey",kOSBooleanTrue);
++-            setProperty("IOMFBYUV420UnSupported",kOSBooleanFalse);
++-            setProperty("IOMFBYUVPackedUnSupported",kOSBooleanTrue);
++-            if(OSDictionary *limOrig=OSDynamicCast(OSDictionary,getProperty("IOMFBScalingLimits"))) {
++-                if(OSDictionary *limCopy=OSDictionary::withDictionary(limOrig)) {
++-                    OSNumber *nMin=OSNumber::withNumber(4ULL,32);
++-                    OSNumber *nMax=OSNumber::withNumber(4ULL,32);
++-                    if(nMin && nMax &&
++-                       limCopy->setObject("YUVLayer_MinScaleFraction",nMin) &&
++-                       limCopy->setObject("YUVLayer_MaxScale",nMax)) {
++-                        setProperty("IOMFBScalingLimits",limCopy);
++-                    }
++-                    OSSafeReleaseNULL(nMin);OSSafeReleaseNULL(nMax);
++-                    limCopy->release();
++-                }
++-            }
++-        }
++-    }
++     IOReturn setProperties(OSObject *properties) override {
++         if(OSDictionary *dict=OSDynamicCast(OSDictionary,properties)) {
++             if(OSNumber *lvl=OSDynamicCast(OSNumber,dict->getObject("IOMFBBrightnessLevel"))) {
++@@ -4218,6 +4167,7 @@
++         }
++         ensurePmCalloutsAllocated();
++         if(ordinal==0) {
+++            if(ml)ml->needsWakeFrame=true;
++             panelPowerOff=true;standbyRequested=true;displayAwakeConfirmed=false;
++             IOLock *lock=standbyNotifyLock();
++             if(lock)IOLockLock(lock);
++@@ -4522,7 +4472,18 @@
++             }
++         }
++         // Resolve non-updated layers and background against currently latched state (handles cancelled speculative predecessors).
++-        if(!plan.bgUpdated)plan.background=ml->curBackground;
+++        if(!plan.bgUpdated) {
+++            plan.background=ml->curBackground;
+++            const auto &base=plan.layers[0];
+++            const auto &g=base.geom;
+++            if(ml->needsWakeFrame && directBoot && base.updated && base.active && base.surface &&
+++               !base.video.enabled() && !g.scaled() && !g.sx && !g.sy && !g.dx && !g.dy) {
+++                uint32_t w=0,h=0;getDisplayDimensions(&w,&h);
+++                const auto *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
+++                if(w && h && g.dw==w && g.dh==h && nativeDpuBackendHasV2(ops) &&
+++                   (ops->capabilities & native_dpu::kCapOpaqueRgbBase))plan.background=0xff000000u;
+++            }
+++        }
++         plan.activeMask=0u;
++         for(unsigned l=0;l<native_dpu::kMaxLayers;++l) {
++             if(!plan.layers[l].updated) {
++@@ -4697,7 +4658,7 @@
++                 ld.video=cur.video;
++                 ld.mrEligible=!cur.video.enabled() && !cur.ubwc.active && !cur.geom.scaled() &&
++                               cur.format!=native_dpu::kFmtRgba16f && cur.transfer==0u;
++-                ld.surface={ds.physical,ds.midPhysical,ds.lastPhysical,ds.iova,ds.pages,ds.used,ds.anchorPhysical};
+++                ld.surface={ds.physical,ds.midPhysical,ds.lastPhysical,ds.iova,ds.pages,ml->mappingSerial[prev],ds.anchorPhysical};
++                 ++activeCount;
++                 continue;
++             }
++@@ -4729,7 +4690,7 @@
++             ld.stride=useUbwc?ds.ubwc.pixelPitch:plan.layers[l].stride;
++             ld.mrEligible=!isVid && !ld.ubwc.active && !g.scaled() &&
++                           ld.format!=native_dpu::kFmtRgba16f && ld.transfer==0u;
++-            ld.surface={ds.physical,ds.midPhysical,ds.lastPhysical,ds.iova,ds.pages,ds.used,ds.anchorPhysical};
+++            ld.surface={ds.physical,ds.midPhysical,ds.lastPhysical,ds.iova,ds.pages,ml->mappingSerial[s],ds.anchorPhysical};
++             ++activeCount;
++         }
++         ml->allocatingSlotMask=0u;
++@@ -4781,7 +4742,7 @@
++                 const uint32_t fc=ops->frameCounter(ops->context);
++                 if(fc){ml->pendingStartCounter=fc;ml->pendingHasCounter=true;}
++             }
++-            if(flipLayers(descs,native_dpu::kMaxLayers,plan.background)) {
+++            if(flipLayers(descs,native_dpu::kMaxLayers,plan.background,slots,&plan)) {
++                 // Backend present() published armed keys; release preparing reservations now.
++                 mlReleaseReservations();
++                 {
++@@ -5468,7 +5429,8 @@
++     }
++ #endif
++     bool mlBuildSwapPlan(const OriginalLegacySwapRequest *request,bool useCurrentState,
++-                         ValidatedPlan &plan,unsigned &reason,OSObject *&firstSurface,bool recordRejects) {
+++                         ValidatedPlan &plan,unsigned &reason,OSObject *&firstSurface,bool recordRejects,
+++                         PlaneObservation *obs=nullptr) {
++         auto bytes=reinterpret_cast<const unsigned char *>(request);
++         auto word=[&](unsigned offset){uint32_t value=0;memcpy(&value,bytes+offset,4);return value;};
++         firstSurface=nullptr;reason=1;bool accepted=false;
++@@ -5482,6 +5444,8 @@
++             const uint32_t updated=word(kRequestMasks);
++             const uint32_t completed=word(kRequestMasks+4);
++             const uint32_t background=word(kRequestMasks+8);
+++            if(obs)for(unsigned i=0;i<native_dpu::kMaxLayers;++i)
+++                if((updated & (1u<<i)) && surfaces[i])obs->updates|=1u<<i;
++             if(native_legacy_multi_layer_state(updated,completed,background)) {
++                 reason=3;
++                 bool options=true;for(unsigned offset=kRequestOptions;offset<=kRequestOptions+8;offset+=4)options=options && word(offset)==0;
++@@ -5530,6 +5494,8 @@
++                         }
++                         if(!firstSurface)firstSurface=surf;
++                         if(!surf->metaCast("IOSurface")){reason=2;layersOk=false;break;}
+++                        const uint32_t format=native_legacy_surface_format(surf);
+++                        if(obs && native_dpu::isVideoFormat(format))obs->video|=1u<<l;
++                         // Disassembly-proven IOMFBSwapIORequest per-layer fields (identical offsets on iOS 27 & macOS 26):
++                         // +0x268+l*4: rotation[l] (0=normal, 1..7=rot/flip); DPU9 has no rotator and advertises IOMFBDisableFlip.
++                         // +0x214+l*4: uiEdgeMode[l] (0=unset, 1=kern_SwapSetLayer default, >1=non-default UI edge blend mode).
++@@ -5538,6 +5504,7 @@
++                         // Note: +0x229+l is SwapSetLayer flags&0x200, unconditionally set by QuartzCore on layers 0 & 2 (do NOT reject).
++                         if(word(0x268u+l*4u)!=0u || word(0x214u+l*4u)>1u ||
++                            (word(0x258u+l*4u)&0x7fffffffu)!=0u || (bytes[0x22du+l*9u+8u]&1u)!=0u) {
+++                            if(obs)obs->detail=14u;
++                             reason=3;layersOk=false;break;
++                         }
++                         uint32_t srect[4]={},drect[4]={};
++@@ -5547,12 +5514,13 @@
++                            !native_legacy_rect_in_bounds(drect,width,height) ||
++                            drect[2]>srect[2]*4u || srect[2]>drect[2]*4u ||
++                            drect[3]>srect[3]*4u || srect[3]>drect[3]*4u) {
+++                            if(obs)obs->detail=15u;
++                             reason=3;layersOk=false;break;
++                         }
++                         const native_dpu::Geometry geom={srect[0],srect[1],srect[2],srect[3],drect[0],drect[1],drect[2],drect[3]};
++                         IOMemoryDescriptor *memory=native_legacy_surface_descriptor(surf);
++                         const uint64_t surfW=native_legacy_surface_width(surf),surfH=native_legacy_surface_height(surf);
++-                        const uint32_t format=native_legacy_surface_format(surf),planes=native_legacy_surface_planes(surf);
+++                        const uint32_t planes=native_legacy_surface_planes(surf);
++                         const uint64_t stride=nativeSurfaceStride(surf),alloc=native_legacy_surface_allocation(surf);
++                         if(!native_legacy_rect_in_bounds(srect,surfW,surfH) || !memory || !memory->metaCast("IOMemoryDescriptor")) {
++                             reason=4;layersOk=false;
++@@ -5562,6 +5530,7 @@
++                         if(native_dpu::isVideoFormat(format)) {
++                             native_dpu::VideoInfo vid={};
++                             if(!ml->yuvEnabled || !nativeReadSurfaceVideo(surf,format,geom,vid)) {
+++                                if(obs)obs->detail=ml->yuvEnabled?17u:16u;
++                                 reason=4;layersOk=false;
++                                 if(recordRejects) {
++                                     countFormat(3);native_legacy_formats[4]=format;
++@@ -5680,7 +5649,7 @@
++                                 routeOk=ops->canScanout(ops->context,dry,native_dpu::kMaxLayers);
++                             }
++                             if(routeOk){reason=0;accepted=true;}
++-                            else reason=3;
+++                            else {if(obs)obs->detail=18u;reason=3;}
++                         }
++                     }
++                 }
++@@ -5753,7 +5722,8 @@
++     bool validateSwapMultiLayer(const OriginalLegacySwapRequest *request) {
++         OSObject *firstSurface=nullptr;unsigned reason=1;
++         ValidatedPlan plan={};
++-        bool accepted=mlBuildSwapPlan(request,false,plan,reason,firstSurface,true);
+++        PlaneObservation observed;
+++        bool accepted=mlBuildSwapPlan(request,false,plan,reason,firstSurface,true,&observed);
++         if(accepted) {
++             const bool hasBlankIntent=(reason==5 || reason==0);
++             const bool wantBlank=(reason==5 && (plan.background & 0x00ffffffu)==0u);
++@@ -5771,6 +5741,7 @@
++         } else {
++             removeValidated(request);
++         }
+++        observed.record(accepted,reason,plan.activeMask);
++         native_legacy_swap_validation_observed(accepted,reason,request,firstSurface);
++         return accepted;
++     }
+diff --git a/package/display/ShengDpu9Layers.inc b/package/display/ShengDpu9Layers.inc
+new file mode 100644
+index 0000000..a3c0db6
+--- /dev/null
++++ b/package/display/ShengDpu9Layers.inc
+@@ -0,0 +1,153 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Included inside the sheng macOS build of NativeLegacyDisplay.
++
++    OSDictionary *singleLayerLimit; // zero-allocated by IOKit, retained through fallback
++    static bool canCompress(uint64_t caps) {
++        return (caps & (native_dpu::kCapUbwcDirect|native_dpu::kCapUbwcCompanion)) &&
++            &native_dpu_ubwc_ready && native_dpu_ubwc_ready();
++    }
++    static bool canRouteVideo(uint64_t caps) {
++        return NATIVE_LEGACY_HAS_PLANAR_IOSURFACE && (caps & native_dpu::kCapYuvNv12P010) &&
++               (caps & native_dpu::kCapVideoCpuStore) && nativeYuvPlaneBindingsPresent();
++    }
++    static bool useDedicatedCursor(unsigned layers,uint64_t caps) {
++        return layers==4u && (caps & native_dpu::kCapDedicatedCursor);
++    }
++    static unsigned backendLayerCount(const NativeDpuBackendOps *ops) {
++        if(!ops || !(ops->capabilities & native_dpu::kCapMultiLayer))return 1u;
++        unsigned dpuLayers=0;
++        const bool hasDpuLayersArg=PE_parse_boot_argn("dpu-layers",&dpuLayers,sizeof(dpuLayers));
++        if(!hasDpuLayersArg)dpuLayers=nativeDpuBackendDefaultLayers(ops);
++        if(dpuLayers>native_dpu::kMaxLayers)dpuLayers=native_dpu::kMaxLayers;
++        if(nativeDpuBackendHasV2(ops) && ops->defaultMaxLayers && dpuLayers>ops->defaultMaxLayers)
++            dpuLayers=ops->defaultMaxLayers;
++        if(dpuLayers<1u)dpuLayers=1u;
++        return dpuLayers;
++    }
++    void publishInitialLayerProperties() {
++        unsigned mode=2;PE_parse_boot_argn("dpu-scanout",&mode,sizeof(mode));
++        const auto *ops=__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE);
++        const unsigned layers=backendLayerCount(ops);
++        if(mode<2 || !&native_ufs_dpu_map || !&native_ufs_dpu_state ||
++           !(native_ufs_dpu_state>>31) || !primary || layers<2u) {
++            publishSingleLayerFallback();
++            return;
++        }
++        const uint64_t caps=ops->capabilities;
++        publishLayerCapabilities(layers,canCompress(caps),canRouteVideo(caps),useDedicatedCursor(layers,caps));
++    }
++    bool publishCursorPlane(bool dedicated) {
++        if(!dedicated) {
++            removeProperty("IOMFBSupportsGPLite");
++            return setProperty("CursorPlane",1ULL,32);
++        }
++        return setProperty("IOMFBSupportsGPLite",kOSBooleanTrue) && setProperty("CursorPlane",3ULL,32);
++    }
++    void publishOneLayer() {
++        // Reserve the immutable fallback before ever publishing multiple
++        // layers. Downgrading then needs no new dictionary or OSNumber.
++        auto *limit=oneLayerLimit();
++        if(!limit || !setProperty("IOMFBNumLayers",limit)) {
++            removeProperty("IOMFBNumLayers");
++            if(limit && !setProperty("IOMFBNumLayers",limit))removeProperty("IOMFBNumLayers");
++        }
++        removeProperty("CursorPlane");
++        removeProperty("IOMFBSupportsGPLite");
++    }
++    OSDictionary *oneLayerLimit() {
++        auto *limit=__atomic_load_n(&singleLayerLimit,__ATOMIC_ACQUIRE);
++        if(limit)return limit;
++        OSDictionary *layers=OSDictionary::withCapacity(2);
++        OSNumber *count=OSNumber::withNumber(1ULL,32);
++        const bool ready=layers && count && layers->setObject("MaxNumLayers",count) &&
++            layers->setObject("FullFrameRequired",count);
++        OSSafeReleaseNULL(count);
++        if(ready && __atomic_compare_exchange_n(&singleLayerLimit,&limit,layers,false,
++                                               __ATOMIC_ACQ_REL,__ATOMIC_ACQUIRE))return layers;
++        OSSafeReleaseNULL(layers);
++        return limit;
++    }
++    // The compositor can query these on first open. Use the same format
++    // limits there, at backend activation, and after a capability downgrade.
++    void publishLayerFormats(bool compression,bool yuv) {
++        constexpr uint64_t kMaxComp=64ULL<<20;
++        if(compression) {
++            setProperty("IOMFBMaxCompressedSizeInBytes",kMaxComp,64);
++            setProperty("IOMFBCompressionSupport",1ULL,32);
++            setProperty("IOMFBAsyncRGBCompressionSupport",0ULL,32);
++        } else {
++            removeProperty("IOMFBMaxCompressedSizeInBytes");
++            removeProperty("IOMFBCompressionSupport");
++            removeProperty("IOMFBAsyncRGBCompressionSupport");
++        }
++        if(auto *orig=OSDynamicCast(OSDictionary,getProperty("IOMFBMaxSrcPixels"))) {
++            if(auto *copy=OSDictionary::withDictionary(orig)) {
++                bool ready=true;
++                if(compression) {
++                    OSNumber *nBytes=OSNumber::withNumber(kMaxComp,64);
++                    OSNumber *nComp=OSNumber::withNumber(1ULL,32);
++                    OSNumber *nAsync=OSNumber::withNumber(0ULL,32);
++                    ready=nBytes && nComp && nAsync &&
++                        copy->setObject("IOMFBMaxCompressedSizeInBytes",nBytes) &&
++                        copy->setObject("IOMFBCompressionSupport",nComp) &&
++                        copy->setObject("IOMFBAsyncRGBCompressionSupport",nAsync);
++                    OSSafeReleaseNULL(nBytes);OSSafeReleaseNULL(nComp);OSSafeReleaseNULL(nAsync);
++                } else {
++                    copy->removeObject("IOMFBMaxCompressedSizeInBytes");
++                    copy->removeObject("IOMFBCompressionSupport");
++                    copy->removeObject("IOMFBAsyncRGBCompressionSupport");
++                }
++                if(ready)setProperty("IOMFBMaxSrcPixels",copy);
++                copy->release();
++            }
++        }
++        if(auto *orig=OSDynamicCast(OSDictionary,getProperty("IOMFBScalingLimits"))) {
++            if(auto *copy=OSDictionary::withDictionary(orig)) {
++                if(yuv) {
++                    OSNumber *ratio=OSNumber::withNumber(4ULL,32);
++                    yuv=ratio && copy->setObject("YUVLayer_MinScaleFraction",ratio) &&
++                        copy->setObject("YUVLayer_MaxScale",ratio);
++                    OSSafeReleaseNULL(ratio);
++                }
++                if(!yuv) {
++                    copy->removeObject("YUVLayer_MinScaleFraction");
++                    copy->removeObject("YUVLayer_MaxScale");
++                }
++                if(!setProperty("IOMFBScalingLimits",copy))yuv=false;
++                copy->release();
++            } else yuv=false;
++        } else yuv=false;
++        if(yuv) {
++            yuv=setProperty("IOMFBYUVPackedUnSupported",kOSBooleanTrue) &&
++                setProperty("IOMFBYUV420UnSupported",kOSBooleanFalse) &&
++                setProperty("IOMFBYUVSupportKey",kOSBooleanTrue);
++        }
++        if(!yuv) {
++            removeProperty("IOMFBYUVSupportKey");
++            removeProperty("IOMFBYUVPackedUnSupported");
++            setProperty("IOMFBYUV420UnSupported",kOSBooleanTrue);
++        }
++    }
++    void publishLayerCapabilities(unsigned layers,bool compression,bool yuv,bool dedicated) {
++        OSDictionary *dict=OSDictionary::withCapacity(1);
++        OSNumber *count=OSNumber::withNumber(uint64_t(layers),32);
++        bool ready=oneLayerLimit() && dict && count && dict->setObject("MaxNumLayers",count) &&
++            setProperty("IOMFBDisableFlip",kOSBooleanTrue);
++        if(ready) {
++            ready=publishCursorPlane(dedicated);
++            if(ready)publishLayerFormats(compression,yuv);
++        }
++        const bool published=ready && setProperty("IOMFBNumLayers",dict);
++        OSSafeReleaseNULL(count);OSSafeReleaseNULL(dict);
++        if(!published)publishSingleLayerFallback();
++    }
++    void publishSingleLayerFallback() {
++        publishOneLayer();
++        removeProperty("IOMFBDisableFlip");
++        publishLayerFormats(false,false);
++    }
++    void publishMultiLayerProperties() {
++        if(!ml)return;
++        if(ml->maxLayers==1u){publishSingleLayerFallback();return;}
++        publishLayerCapabilities(ml->maxLayers,ml->ubwcEnabled,ml->yuvEnabled,ml->dedicatedCursor);
++    }
+diff --git a/package/display/ShengDpu9Motion.h b/package/display/ShengDpu9Motion.h
+new file mode 100644
+index 0000000..8af0208
+--- /dev/null
++++ b/package/display/ShengDpu9Motion.h
+@@ -0,0 +1,30 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++#pragma once
++#include "NativeDpuBackend.h"
++
++// The compositor may place the RGB desktop in slot 1 and a video in
++// slot 2, leaving slot 0 unused. Accept translations only. The backend
++// revalidates the backing and allocates a fresh plan before reusing state.
++static inline uint32_t shengVideoMotionMask(const native_dpu::FetchLayout &now,
++                                          const native_dpu::FetchLayout &previous) {
++    const bool underlay = !now.active[0] && now.active[2] && now.video[2].enabled() &&
++                          (!now.active[1] || !now.video[1].enabled());
++    if (!underlay) return 0;
++    if (now.active[3]) {
++        const auto &g = now.geom[3];
++        if (now.video[3].enabled() || now.ubwc[3].active || g.scaled() || g.sx || g.sy ||
++            !g.dw || !g.dh || g.dw > 256u || g.dh > 256u ||
++            (now.format[3] != native_dpu::kFmtBgra8 && now.format[3] != 0x26424741u)) return 0;
++    }
++    auto pinned = now;
++    uint32_t mask = 0;
++    for (unsigned i = 0; i < native_dpu::kMaxLayers; ++i) {
++        if (!now.active[i] || (i != 3u && !now.video[i].enabled())) continue;
++        auto &g = pinned.geom[i];
++        if (g.dx == previous.geom[i].dx && g.dy == previous.geom[i].dy) continue;
++        mask |= 1u << i;
++        g.dx = previous.geom[i].dx;
++        g.dy = previous.geom[i].dy;
++    }
++    return mask && pinned.matches(previous) ? mask : 0u;
++}
+diff --git a/package/display/ShengDpu9Planes.inc b/package/display/ShengDpu9Planes.inc
+new file mode 100644
+index 0000000..e501b1f
+--- /dev/null
++++ b/package/display/ShengDpu9Planes.inc
+@@ -0,0 +1,72 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Included inside the sheng macOS build of NativeLegacyDisplay.
++
++    // Stack-local evidence for one validation, never retained by the queue.
++    struct PlaneObservation {
++        uint32_t updates=0,video=0,detail=0;
++        void record(bool accepted,unsigned reason,uint32_t active) const {
++            auto inc=[](unsigned n){__atomic_fetch_add(&native_legacy_plane_stats[n],1u,__ATOMIC_RELAXED);};
++            for(unsigned i=0;i<native_dpu::kMaxLayers;++i) {
++                if(updates & (1u<<i))inc(i);
++                if(video & (1u<<i))inc(4u+i);
++            }
++            if(video)inc(accepted?8u:9u);
++            if(!accepted) {
++                if(reason>=1u && reason<=4u)inc(9u+reason);
++                if(detail>=14u && detail<=18u)inc(detail);
++            } else {
++                const unsigned count=static_cast<unsigned>(__builtin_popcount(active));
++                if(count==3u || count==4u)inc(16u+count);
++            }
++        }
++    };
++
++    // No identifiers leave the driver. Count the actual inherited layout only
++    // when both hardware and frontend have promoted this exact frame.
++    void observeShengLatch() {
++        uint32_t active=0,video=0;
++        int first=-1;
++        bool distinct=false;
++        for(unsigned i=0;i<native_dpu::kMaxLayers;++i) {
++            const auto &layer=ml->curLayerState[i];
++            if(!layer.active)continue;
++            active|=1u<<i;
++            if(!layer.video.enabled())continue;
++            video|=1u<<i;
++            const int slot=ml->shownSlots[i];
++            if(slot<0 || unsigned(slot)>=MultiLayerState::kMaxSlots)continue;
++            const auto &v=ml->slots[slot];
++            if(!v.surface || !v.memory || !v.physical)continue;
++            if(first<0)first=slot;
++            else {
++                const auto &a=ml->slots[first];
++                if(a.surface!=v.surface && a.memory!=v.memory && a.physical!=v.physical)distinct=true;
++            }
++        }
++        auto *planes=native_legacy_plane_stats;
++        if(video) {
++            if(distinct)__atomic_fetch_add(&planes[21],1u,__ATOMIC_RELAXED);
++            if(__builtin_popcount(active)==3)__atomic_fetch_add(&planes[22],1u,__ATOMIC_RELAXED);
++            if(active==15u) {
++                __atomic_fetch_add(&planes[23],1u,__ATOMIC_RELAXED);
++                if(distinct)__atomic_fetch_add(&planes[24],1u,__ATOMIC_RELAXED);
++            }
++        }
++        __atomic_store_n(&planes[25],ml->cursorIndex() | (active<<4) | (video<<8),__ATOMIC_RELAXED);
++        const unsigned idx=ml->cursorIndex();
++        const auto &c=ml->curLayerState[idx];
++        const bool small=c.active && c.format==native_dpu::kFmtBgra8 && !c.video.enabled() &&
++            !c.ubwc.active && !c.geom.scaled() && c.geom.sw<=256 && c.geom.sh<=256;
++        // Require a full-panel RGB destination and two distinct video
++        // backings in the same confirmed frame. Allow video below the UI.
++        if(distinct && active==15u && idx==3u && __builtin_popcount(video)==2 &&
++           (small || (c.active && c.format==0x26424741u && !c.video.enabled() &&
++            !c.ubwc.active && !c.geom.scaled() && c.geom.sw<=256 && c.geom.sh<=256))) {
++            const unsigned ui=static_cast<unsigned>(__builtin_ctz(7u & ~video));
++            const auto &r=ml->curLayerState[ui].geom;
++            uint32_t w=0,h=0;
++            getDisplayDimensions(&w,&h);
++            if(w && h && !r.dx && !r.dy && r.dw==w && r.dh==h)
++                __atomic_fetch_add(&planes[26],1u,__ATOMIC_RELAXED);
++        }
++    }
+diff --git a/package/display/ShengDpu9Video.inc b/package/display/ShengDpu9Video.inc
+new file mode 100644
+index 0000000..9e6ae6d
+--- /dev/null
++++ b/package/display/ShengDpu9Video.inc
+@@ -0,0 +1,115 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Included inside the sheng macOS build of NativeLegacyDisplay.
++
++    static constexpr uint64_t kVideoStoreBudgetNs=50000000ull;
++    static bool videoStoreExpired(uint64_t start) {
++        uint64_t ns=0;
++        absolutetime_to_nanoseconds(mach_absolute_time()-start,&ns);
++        return ns>=kVideoStoreBudgetNs;
++    }
++    static bool videoExtentValid(const DirectSlot &s,const native_dpu::LayerDesc &layer) {
++        if(!s.memory || !s.surface || !s.pages || s.pages>native_dpu::kMaxSlotPages ||
++           s.compMemory || s.ubwc.active || layer.ubwc.active || !layer.active ||
++           !native_dpu::isVideoFormat(layer.format))return false;
++        const auto &g=layer.geom;
++        const auto &v=layer.video;
++        const bool ten=layer.format==native_dpu::kFmtP010Video || layer.format==native_dpu::kFmtP010Full;
++        const uint64_t w=uint64_t(g.sx)+g.sw,h=uint64_t(g.sy)+g.sh;
++        const uint64_t row=w*(ten?2u:1u);
++        const uint64_t bytes=s.memory->getLength();
++        const uint64_t alloc=native_legacy_surface_allocation(s.surface);
++        return v.enabled() && v.tenBit==ten && g.sw && g.sh && w<=16384 && h<=16384 &&
++            !((g.sx|g.sy|g.sw|g.sh)&1u) && !((v.yBase|v.uvBase)&63u) &&
++            !((v.yPitch|v.uvPitch)&15u) && v.yPitch<=65535 && v.uvPitch<=65535 &&
++            v.yPitch==layer.stride && v.yPitch>=row && v.uvPitch>=row &&
++            v.yBase+h*v.yPitch<=v.uvBase && v.uvBase+(h/2)*v.uvPitch<=v.bytes &&
++            v.bytes<=alloc && alloc<=bytes && bytes<=uint64_t(s.pages)*4096u;
++    }
++    // The display reads the linear planes after producer fences. A reused
++    // slot is a translation cache, not evidence that the pixels are clean.
++    // Use the descriptor's existing wire. A small physical span per call
++    // keeps XNU on its range path and respects per-page cache attributes.
++    static bool storeVideoRows(IOMemoryDescriptor *mem,uint64_t first,uint64_t end,uint64_t since) {
++        if(!mem || first>=end || end>mem->getLength() || (mem->getFlags()&kIOMemoryRemote))return false;
++        unsigned chunk=0;
++        while(first<end) {
++            if((chunk++&63u)==0 && videoStoreExpired(since))return false;
++            const uint64_t left=4096u-(first&4095u);
++            const uint64_t n=end-first<left ? end-first : left;
++            if(mem->performOperation(kIOMemoryIncoherentIOStore,first,n)!=kIOReturnSuccess)return false;
++            first+=n;
++        }
++        return true;
++    }
++    __attribute__((noinline)) static bool storeVideoPlanes(const DirectSlot &slot,const native_dpu::LayerDesc &layer,
++                                                            uint64_t since) {
++        const auto &v=layer.video;
++        const auto &g=layer.geom;
++        if(!videoExtentValid(slot,layer))return false;
++        const uint64_t first=g.sy,last=first+g.sh;
++        const uint64_t yBegin=v.yBase+first*v.yPitch,yEnd=v.yBase+last*v.yPitch;
++        const uint64_t uvBegin=v.uvBase+(first/2)*v.uvPitch,uvEnd=v.uvBase+(last/2)*v.uvPitch;
++        if(yEnd>v.uvBase || uvEnd>v.bytes || v.bytes>(64ull<<20))return false;
++        const auto start=mach_absolute_time();
++        if(!storeVideoRows(slot.memory,yBegin,yEnd,since) || !storeVideoRows(slot.memory,uvBegin,uvEnd,since))return false;
++#if defined(__aarch64__)
++        __asm__ volatile("dsb sy" ::: "memory");
++#endif
++        uint64_t ns=0;
++        absolutetime_to_nanoseconds(mach_absolute_time()-start,&ns);
++        const uint64_t us=ns/1000;
++        auto *stats=native_legacy_video_store;
++        __atomic_fetch_add(&stats[v.tenBit?1:0],1ull,__ATOMIC_RELAXED);
++        __atomic_fetch_add(&stats[4],(yEnd-yBegin)+(uvEnd-uvBegin),__ATOMIC_RELAXED);
++        __atomic_fetch_add(&stats[5],us,__ATOMIC_RELAXED);
++        uint64_t peak=__atomic_load_n(&stats[6],__ATOMIC_RELAXED);
++        while(peak<us && !__atomic_compare_exchange_n(&stats[6],&peak,us,true,__ATOMIC_RELAXED,__ATOMIC_RELAXED)) {}
++        return true;
++    }
++    // Confirm the descriptor still names the mapping fenced by gpuWroteLayers.
++    bool videoMappingsCurrent(const int *slots,const native_dpu::LayerDesc *layers,uint32_t count) const {
++        for(unsigned l=0;l<count;++l) {
++            if(!layers[l].active || !layers[l].video.enabled())continue;
++            const int s=slots?slots[l]:-1;
++            if(!ml || s<0 || unsigned(s)>=MultiLayerState::kMaxSlots ||
++               !(ml->slotMask & (1u<<unsigned(s))) || !(ml->reservedSlotMask & (1u<<unsigned(s))))return false;
++            const auto &v=ml->slots[s];
++            const auto &key=layers[l].surface;
++            if(!key.mappingSerial || ml->mappingSerial[s]!=key.mappingSerial || !key.first ||
++               key.first!=v.physical || key.middle!=v.midPhysical || key.last!=v.lastPhysical ||
++               key.anchorPa!=v.anchorPhysical || key.pages!=v.pages || key.iova!=v.iova ||
++               v.iova!=layers[l].iova || !v.surface || native_legacy_surface_descriptor(v.surface)!=v.memory ||
++               !videoExtentValid(v,layers[l]))return false;
++        }
++        return true;
++    }
++    bool prepareVideo(const NativeDpuBackendOps *ops,const native_dpu::LayerDesc *layers,uint32_t count,
++                      const int *slots,const ValidatedPlan *plan) {
++        const uint64_t start=mach_absolute_time();
++        auto current=[&] {
++            return ops==__atomic_load_n(&gDpuBackendOps,__ATOMIC_ACQUIRE) && backendActive &&
++                displayHardwareReady() && videoMappingsCurrent(slots,layers,count);
++        };
++        if(!current()) {
++            __atomic_fetch_add(&native_legacy_video_store[7],1ull,__ATOMIC_RELAXED);
++            return false;
++        }
++        for(unsigned l=0;l<count;++l) {
++            if(!layers[l].active || !layers[l].video.enabled())continue;
++            const int s=slots[l];
++            if(plan && !plan->layers[l].updated && !ml->needsWakeFrame && ml->shownSlots[l]==s &&
++               ml->curLayerState[l].active && ml->curLayerState[l].video.enabled()) {
++                __atomic_fetch_add(&native_legacy_video_store[2],1ull,__ATOMIC_RELAXED);
++                continue;
++            }
++            if(!storeVideoPlanes(ml->slots[s],layers[l],start)) {
++                __atomic_fetch_add(&native_legacy_video_store[3],1ull,__ATOMIC_RELAXED);
++                return false;
++            }
++        }
++        if(!current() || videoStoreExpired(start)) {
++            __atomic_fetch_add(&native_legacy_video_store[7],1ull,__ATOMIC_RELAXED);
++            return false;
++        }
++        return true;
++    }
+diff --git a/package/tests/sheng_dpu9_drag_host.cpp b/package/tests/sheng_dpu9_drag_host.cpp
+new file mode 100644
+index 0000000..e461b81
+--- /dev/null
++++ b/package/tests/sheng_dpu9_drag_host.cpp
+@@ -0,0 +1,358 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Exercise the physical sheng backend. Every measured frame must produce the
++// same register image as a forced full present of the same inputs.
++#define main sheng_general_backend_tests
++#include "sheng_dpu9_backend_host.cpp"
++#undef main
++
++static unsigned flushes;
++static void traceWrite(void *ctx, uint32_t reg, uint32_t value) {
++    if (reg == kCtlFlushOff) ++flushes;
++    mWrMdp(ctx, reg, value);
++}
++
++static native_dpu::LayerDesc desktopFrame(unsigned slot, bool compressed) {
++    native_dpu::LayerDesc d{};
++    d.active = true;
++    d.format = native_dpu::kFmtBgra8;
++    d.stride = compressed ? 12288 : 3048 * 4;
++    d.iova = 0x10000000u + slot * 0x04000000u;
++    d.geom = {0, 0, 3048, 2032, 0, 0, 3048, 2032};
++    uint64_t pa = 0x900000000ull + slot * 0x04000000ull;
++    d.surface = {pa, pa + 0x800000, pa + 0x1000000, d.iova, compressed ? 6120u : 6049u,
++                 slot + 1u, compressed ? pa + 0x90000000u : pa};
++    if (compressed) d.ubwc = {true, 98304u, 12288u, 192u, 25067520u};
++    return d;
++}
++
++static native_dpu::LayerDesc pointerFrame(uint32_t x, uint32_t y) {
++    native_dpu::LayerDesc c{};
++    c.active = c.mrEligible = true;
++    c.format = native_dpu::kFmtBgra8;
++    c.stride = 128 * 4;
++    c.iova = 0x30000000u;
++    c.geom = {0, 0, 128, 128, x, y, 128, 128};
++    c.surface = {0xa00000000ull, 0xa00008000ull, 0xa0000f000ull, c.iova, 16, 8, 0xa00000000ull};
++    return c;
++}
++
++int main() {
++    MockRegs m;
++    m.mdss[kMdssUbwcDecHwVer] = 0x40030001u;
++    failAlloc = 2;
++    sheng_dpu9_backend_probe();
++    const auto *ops = sheng_dpu9_backend_ops();
++    assert(registrations == 1 && nativeDpuBackendHasV2(ops));
++    m.mdp[sm8550_dpu9::lmBase(1) + sm8550_dpu9::kLmOpMode] = 1u << 31;
++    m.mdp[sm8550_dpu9::vigBase(1) + sm8550_dpu9::kSsppOutXy] = 1524;
++    gDpu9.io = {&m, mRdMdss, mWrMdss, mRdMdp, traceWrite, mRdDsi, mWrDsi, mNow, mHbb, mBar,
++                mNsToAbs, mSleepMs, mSchedDeferred, mCancelDeferred};
++    auto *ctx = ops->context;
++    assert(ops->start(ctx, 3048, 2032, 120));
++    native_dpu::LayerDesc layer[4]{};
++    auto &desk = layer[0];
++    auto &cur = layer[3];
++    unsigned layers = 4;
++    auto present = [&](bool fast) {
++        flushes = m.mdpWrites = 0;
++        assert(ops->presentWithBackground(ctx, layer, layers, 0, fast, nullptr));
++        assert(gDpu9.pendingFlushMask && gDpu9.pendingFlushMask == m.mdp[kCtlFlushOff]);
++        assert(flushes == 1 && gDpu9.pendingLatchAcks == 1 && !ops->pollLatched(ctx, nullptr));
++        if (desk.ubwc.active) assert(ops->scanoutBusy(ctx, desk.surface.anchorPa));
++        return m.mdpWrites;
++    };
++    auto latch = [&] {
++        m.hwLatchClearAll();
++        assert(ops->pollLatched(ctx, nullptr) && !ops->pollLatched(ctx, nullptr));
++        assert(!gDpu9.pendingFlushMask && !gDpu9.pendingLatchAcks);
++    };
++    auto mustFull = [&](bool fast = true) {
++        unsigned before = gDpu9.fullPrograms;
++        present(fast);
++        assert(gDpu9.fullPrograms == before + 1 && (gDpu9.pendingFlushMask & kCtlNonSsppBits));
++        latch();
++    };
++    for (bool ubwc : {false, true}) for (bool dp : {false, true}) {
++        gHostDpActive = dp;
++        unsigned baseline = 0, candidate = 0, fast = 0;
++        desk = desktopFrame(0, ubwc);
++        cur = pointerFrame(32, 2);
++        mustFull(false);
++        for (unsigned i = 1; i <= 240; ++i) {
++            if (i == 121) {
++                cur = pointerFrame(1600, 2);
++                mustFull(); // another mixer
++            }
++            auto prev = desk;
++            desk = desktopFrame(i % 3, ubwc);
++            cur.geom.dx = 32 + i % 120 * 10 + (i > 120 ? 1568 : 0);
++            cur.geom.dy = 2 + i;
++            unsigned before = gDpu9.fastFlips;
++            candidate += present(true);
++            if (gDpu9.fastFlips != before) {
++                ++fast;
++                uint32_t expected = 0;
++                const auto &plan = gDpu9.lastPlan;
++                assert(plan.activeMask == 9 && plan.count == 3);
++                for (unsigned j = 0; j < plan.count; ++j) {
++                    const auto &a = plan.items[j];
++                    expected |= sm8550_dpu9::rm::ctlFlushBit(a.pipe);
++                    assert(a.layer == 0 || a.layer == 3);
++                    if (a.layer != 0) continue;
++                    uint32_t base = sm8550_dpu9::ssppBase(a.pipe);
++                    assert(m.mdp.at(base + sm8550_dpu9::kSsppSrc0Addr) == desk.iova + desk.ubwc.pixelOffset);
++                    if (ubwc) assert(m.mdp.at(base + sm8550_dpu9::kSsppSrc2Addr) == desk.iova);
++                }
++                assert(gDpu9.pendingFlushMask == expected);
++                if (ubwc) assert(ops->scanoutBusy(ctx, prev.surface.anchorPa));
++                // A cleared cursor bit alone must never complete a desktop rotation.
++                m.hwLatchClear(expected & (0u - expected));
++                assert(!ops->pollLatched(ctx, nullptr));
++                unsigned writes = m.mdpWrites;
++                assert(!ops->present(ctx, layer, 4, true, nullptr) && m.mdpWrites == writes);
++            }
++            latch();
++            if (ubwc) assert(!ops->scanoutBusy(ctx, prev.surface.anchorPa));
++            const auto actual = m.mdp;
++            baseline += present(false);
++            latch();
++            assert(m.mdp == actual);
++        }
++        std::printf("DRAG ubwc=%d dp=%d frames=240 fast=%u full=%u writes=%u reference=%u\n",
++                    ubwc, dp, fast, 240-fast, candidate, baseline);
++        std::fflush(stdout);
++        assert(fast == 240 && candidate * 4 < baseline);
++
++        // WindowServer also alternates a desktop-only swap with an inherited
++        // cursor, then a position-only swap with the shown desktop.
++        unsigned flipWrites = 0, moveWrites = 0;
++        for (unsigned i = 1; i <= 120; ++i) {
++            desk = desktopFrame(i % 3, ubwc);
++            flipWrites += present(true);
++            latch();
++            auto expected = m.mdp;
++            present(false);
++            latch();
++            assert(m.mdp == expected);
++            ++cur.geom.dy;
++            moveWrites += present(true);
++            latch();
++            expected = m.mdp;
++            present(false);
++            latch();
++            assert(m.mdp == expected);
++        }
++        std::printf("SEPARATE ubwc=%d dp=%d pairs=120 flip_writes=%u move_writes=%u\n",
++                    ubwc, dp, flipWrites, moveWrites);
++        assert(flipWrites == 120 * (ubwc ? 6u : 4u) && moveWrites == 240);
++
++        ++cur.geom.dx;
++        unsigned writes = present(true);
++        assert(writes == 2);
++        latch();
++        ++desk.surface.mappingSerial;
++        ++cur.geom.dx;
++        mustFull(); // same address rebound
++        desk = desktopFrame(1, ubwc);
++        ++cur.surface.mappingSerial;
++        ++cur.geom.dx;
++        mustFull(); // image changed
++        desk = desktopFrame(2, ubwc);
++        cur.geom.dx = 1499;
++        mustFull(); // routing split
++        unsigned splitWrites = 0, splitReference = 0;
++        for (unsigned x = 1397; x < 1524; ++x) {
++            cur.geom.dx = x;
++            ++cur.geom.dy;
++            desk = desktopFrame(x % 3, ubwc);
++            splitWrites += present(true);
++            assert(!(gDpu9.pendingFlushMask & kCtlNonSsppBits));
++            latch();
++            auto expected = m.mdp;
++            splitReference += present(false);
++            latch();
++            assert(m.mdp == expected);
++        }
++        std::printf("SPLIT ubwc=%d dp=%d frames=127 writes=%u reference=%u\n",
++                    ubwc, dp, splitWrites, splitReference);
++        assert(splitWrites * 4 < splitReference);
++        ++cur.geom.dy;
++        assert(present(true) == 3); // no new horizontal crop
++        latch();
++        desk = desktopFrame(1, ubwc);
++        cur.geom.dx = 112;
++        mustFull();
++        cur.geom.dx = 113;
++        desk = desktopFrame(0, ubwc);
++        sheng_dpu9_invalidate_layout();
++        mustFull();
++        cur.geom.dx = 114;
++        desk = desktopFrame(1, ubwc);
++        mustFull(false); // a forced redraw is authoritative
++        cur.geom.dx = 115;
++        desk = desktopFrame(2, ubwc);
++        --desk.surface.pages;
++        m.mdpWrites = 0;
++        assert(!ops->present(ctx, layer, 4, true, nullptr) && !m.mdpWrites);
++    }
++    const auto *stats = native_dpu9_motion_stats;
++    assert(stats[0] + stats[1] + stats[2] == gDpu9.fastFlips && stats[3] == gDpu9.fullPrograms);
++    assert(stats[2] >= 960 && stats[4] == 508 && stats[5] && stats[5] <= stats[3]);
++    std::puts("PASS drag rotations, mixer transitions, mapping changes, DP, busy retirement and redraw");
++    // Simulate WindowServer's desktop in slot 1 and video in slot 2.
++    // Compare the complete MDP state before advancing the two clocks.
++    const uint32_t left = sm8550_dpu9::kIntf1Base + kIntfFrameCount;
++    const uint32_t right = sm8550_dpu9::kIntf2Base + kIntfFrameCount;
++    m.mdp[sm8550_dpu9::kIntf1Base + kIntfTimingEn] = 1;
++    m.mdp[sm8550_dpu9::kIntf2Base + kIntfTimingEn] = 1;
++    m.mdp[left] = m.mdp[right] = 100;
++    auto videoLatch = [&](bool rightFirst) {
++        m.hwLatchClearAll();
++        ++m.mdp[rightFirst ? right : left];
++        assert(!ops->pollLatched(ctx, nullptr));
++        ++m.mdp[rightFirst ? left : right];
++        assert(ops->pollLatched(ctx, nullptr) && !ops->pollLatched(ctx, nullptr));
++    };
++    auto movie = [](bool ten, unsigned slot, unsigned x, unsigned y) {
++        native_dpu::LayerDesc d{};
++        d.active = true;
++        d.format = ten ? native_dpu::kFmtP010Video : native_dpu::kFmtNv12Video;
++        d.iova = 0x40000000u + slot * 0x04000000u;
++        const uint32_t pitch = ten ? 2560u : 1280u;
++        const uint32_t bytes = pitch * 1080;
++        d.geom = {0, 0, 1280, 720, x, y, 960, 540};
++        d.stride = pitch;
++        d.video = {0, pitch * 720u, pitch, pitch, bytes, 709, ten, false, 0};
++        const uint64_t pa = 0xb00000000ull + slot * 0x04000000ull;
++        d.surface = {pa, pa + 0x80000, pa + 0x100000, d.iova, (bytes+4095)/4096, 23u+slot, pa};
++        return d;
++    };
++    auto videoFull = [&](bool fast) {
++        const auto full = gDpu9.fullPrograms;
++        present(fast);
++        assert(gDpu9.fullPrograms == full + 1);
++        videoLatch(false);
++    };
++    desk = {};
++    for (bool ten : {false, true}) for (bool dp : {false, true}) {
++        gHostDpActive = dp;
++        unsigned writes = 0, reference = 0;
++        const unsigned count = native_dpu9_motion_stats[6];
++        for (unsigned region = 0; region < 3; ++region) {
++            const unsigned x = region == 0 ? 160 : region == 1 ? 1760 : 1044;
++            layer[1] = desktopFrame(0, dp);
++            layer[2] = movie(ten, 0, x, 130);
++            cur = pointerFrame(166, 52);
++            videoFull(false);
++            for (unsigned n = 1; n <= 80; ++n) {
++                layer[1] = desktopFrame(n % 3, dp);
++                // Vertical moves preserve both halves of a split source.
++                layer[2] = movie(ten, n % 2, x + (region == 2 ? 0 : 2 * n), 130 + 2 * n);
++                cur.geom.dx = 166 + n * 2;
++                cur.geom.dy = 52 + n;
++                writes += present(true);
++                assert(!(gDpu9.pendingFlushMask & kCtlNonSsppBits));
++                videoLatch(n % 2);
++                auto expected = m.mdp;
++                reference += present(false);
++                expected[kCtlFlushOff] = m.mdp[kCtlFlushOff];
++                assert(m.mdp == expected);
++                videoLatch(!(n % 2));
++            }
++        }
++        std::printf("MOVIE p010=%d dp=%d frames=240 writes=%u reference=%u\n", ten, dp, writes, reference);
++        assert(native_dpu9_motion_stats[6] == count + 240 && writes * 4 < reference);
++        // Sweep the actual panel seam at every destination pixel, including
++        // a one-pixel sliver. A moving split must refresh both QSEED phases,
++        // UV/Y edge taps, preload and widths. Check all registers on each
++        // simulated latch, then compare to the forced full program.
++        const uint32_t seam = 1524;
++        for (unsigned width : {960u, 1280u, 1500u}) {
++            auto put = [&](unsigned left, unsigned step) {
++                layer[1] = desktopFrame(step % 3, dp);
++                layer[2] = movie(ten, step % 2, seam - left, 130 + (step & 63u));
++                layer[2].geom.dw = width;
++                layer[2].geom.dh = width * 9u / 16u;
++                cur = pointerFrame(1400 + (step % 121u), 52 + (step & 63u));
++            };
++            put(1, 0);
++            videoFull(false);
++            const auto start = gDpu9.fastFlips, startCrop = stats[4];
++            unsigned split = 0, ref = 0;
++            for (unsigned step = 1; step < width - 1; ++step) {
++                put(step + 1, step);
++                split += present(true);
++                uint32_t pipes = 0;
++                for (unsigned i = 0; i < gDpu9.lastPlan.count; ++i)
++                    pipes |= sm8550_dpu9::rm::ctlFlushBit(gDpu9.lastPlan.items[i].pipe);
++                assert(gDpu9.pendingFlushMask == pipes && !(pipes & kCtlNonSsppBits));
++                videoLatch(step % 2);
++                auto expected = m.mdp;
++                ref += present(false);
++                expected[kCtlFlushOff] = m.mdp[kCtlFlushOff];
++                assert(m.mdp == expected);
++                videoLatch(!(step % 2));
++            }
++            std::printf("MOVIE_SEAM p010=%d dp=%d width=%u frames=%u fast=%u writes=%u reference=%u\n",
++                        ten, dp, width, width - 2, gDpu9.fastFlips - start, split, ref);
++            assert(gDpu9.fastFlips - start == width - 2 && stats[4] - startCrop == width - 2);
++            assert(split * 2 < ref);
++            // A color-space change, missing CSC state, or a forced redraw
++            // cannot retain the previous color configuration.
++            put(width - 2, 1);
++            layer[2].video.matrix = 601;
++            videoFull(true);
++            put(width - 3, 2);
++            videoFull(true);
++            gDpu9.cscPipeMask = 0;
++            put(width - 4, 3);
++            videoFull(true);
++            put(width - 5, 4);
++            sheng_dpu9_invalidate_layout();
++            videoFull(true);
++            // Leaving the split changes the route and needs a full program.
++            put(width, 3);
++            videoFull(true);
++        }
++        ++layer[2].surface.mappingSerial;
++        layer[2].geom.dy += 2;
++        videoFull(true);
++        layer[2].geom.dw -= 8;
++        ++cur.geom.dx;
++        videoFull(true);
++        ++cur.surface.mappingSerial;
++        ++cur.geom.dx;
++        videoFull(true);
++        layer[2].surface.pages = 1;
++        ++cur.geom.dx;
++        m.mdpWrites = 0;
++        assert(!ops->present(ctx, layer, 4, true, nullptr) && !m.mdpWrites);
++    }
++    // A three-slot submission has no dedicated cursor. The fourth entry
++    // must be ignored even if its backing changes between frames.
++    layers = nativeDpuBackendDefaultLayers(ops);
++    assert(layers == 3);
++    layer[1] = desktopFrame(0, false);
++    layer[2] = movie(false, 0, 1100, 120);
++    videoFull(false);
++    const unsigned translated = stats[6];
++    layer[2] = movie(false, 1, 1102, 124);
++    cur.surface.pages = 0;
++    present(true);
++    assert(stats[6] == translated + 1);
++    videoLatch(true);
++    auto expected = m.mdp;
++    present(false);
++    expected[kCtlFlushOff] = m.mdp[kCtlFlushOff];
++    assert(m.mdp == expected);
++    videoLatch(false);
++    // Changing color metadata invalidates the hint, even with identical geometry.
++    layer[2].video.matrix = 601;
++    layer[2].geom.dy += 2;
++    videoFull(true);
++    assert(stats[6] == translated + 1);
++    assert(stats[0] + stats[1] + stats[2] + stats[6] == gDpu9.fastFlips &&
++           stats[3] == gDpu9.fullPrograms && stats[3] + gDpu9.fastFlips == gDpu9.presents);
++    std::puts("PASS video drag, dual-link waits, two pitches, QSEED crop changes and rejected remaps");
++    return 0;
++}
+diff --git a/package/tests/sheng_dpu9_frontend_host.inc b/package/tests/sheng_dpu9_frontend_host.inc
+new file mode 100644
+index 0000000..d1e3e71
+--- /dev/null
++++ b/package/tests/sheng_dpu9_frontend_host.inc
+@@ -0,0 +1,150 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Run at the end of the public swap harness with a fresh display and slot pool.
++{
++    using namespace native_dpu;
++    gB = {};
++    gPanelBlanked = false;
++    gStandbyWaitReturn = true;
++    gFcRequiresVblankArmed = false;
++    NativeDpuBackendOps ops = v2Ops;
++    ops.capabilities |= kCapYuvNv12P010 | kCapVideoCpuStore | kCapDedicatedCursor |
++                        kCapCursorPosition | kCapWakeCounters | kCapOpaqueRgbBase;
++    gDpuBackendOps = &ops;
++    Display panel;
++    panel.bootMapping = &bootMap;
++    panel.dispW = 1024;
++    panel.dispH = 768;
++    panel.directPagesCap = kMaxSlotPages;
++    Display::MultiLayerState slots{};
++    slots.maxLayers = 4;
++    slots.dedicatedCursor = true;
++    slots.yuvEnabled = true;
++    slots.slotMask = kDefaultSlotMaskMultiDpSafe;
++    slots.planLock = &lock;
++    for (unsigned i = 0; i < 4; ++i)
++        slots.shownSlots[i] = slots.pendingSlots[i] = slots.stagedSlots[i] = -1;
++    panel.ml = &slots;
++    IOMemoryDescriptor rgb(0xc0000000, 4096*768), nv(0xc1000000, 512*384),
++                        ten(0xc2000000, 1024*384), pointer(0xc3000000, 64*64*4);
++    FakeSurface ui(&rgb, 1024, 768, 4096, rgb.len, kFmtBgra8, 0);
++    FakeSurface left(&nv, 512, 256, 512, nv.len, kFmtNv12Video, 2);
++    FakeSurface right(&ten, 512, 256, 1024, ten.len, kFmtP010Full, 2);
++    FakeSurface cursor(&pointer, 64, 64, 256, pointer.len, kFmtBgra8, 0);
++    OSObject *images[4] = {&ui, &left, &right, &cursor};
++    uint32_t crop[4][4] = {{0,0,1024,768}, {0,2,512,250}, {0,0,512,256}, {0,0,64,64}};
++    uint32_t dst[4][4] = {{0,0,1024,768}, {0,2,512,250}, {512,0,512,256}, {32,10,64,64}};
++    auto frame = [&](uint32_t mask) { return makeMlReq(images, crop, dst, mask, 0, 0, 1024, 768); };
++    auto submit = [&](OriginalLegacySwapRequest &r) {
++        assert(panel.validateSwapMultiLayer(&r));
++        assert(panel.kickOnceMultiLayer(&r));
++    };
++    auto tick = [&] {
++        ++gB.fc;
++        gB.ctlFlushReg = 0;
++        gNowUs += 1000;
++        panel.latchTick();
++    };
++    for (auto &n : native_legacy_plane_stats) n = 0;
++    for (auto &n : native_legacy_video_store) n = 0;
++    auto first = frame(15);
++    panel.gpuLayersReady = false;
++    submit(first);
++    assert(!gB.presentCalls && !nv.calls && !ten.calls);
++    panel.gpuLayersReady = true;
++    assert(panel.kickOnceMultiLayer(&first) && panel.latchRequest == &first);
++    assert(nv.first == 1024 && nv.last == 512*(256+126) && nv.stored == 512*375);
++    assert(ten.first == 0 && ten.stored == ten.len && !rgb.calls && !pointer.calls);
++    assert(native_legacy_plane_stats[20] == 1 && !native_legacy_plane_stats[26]);
++    assert(!gB.lastFastFlip && gB.lastActiveMask == 15);
++    tick();
++    assert(native_legacy_plane_stats[25] == 0x6f3 && native_legacy_plane_stats[26] == 1);
++    assert(native_legacy_video_store[0] == 1 && native_legacy_video_store[1] == 1);
++
++    // The same pinned cursor can move after another dry routing check. Both
++    // inherited videos keep their mappings and require no additional store.
++    auto cursorSlot = slots.shownSlots[3];
++    assert(cursorSlot >= 0);
++    auto serial = slots.mappingSerial[cursorSlot];
++    ++dst[3][0];
++    auto move = frame(8);
++    auto calls = gB.canScanoutCalls;
++    submit(move);
++    assert(gB.lastFastFlip && gB.canScanoutCalls >= calls + 2 && slots.mappingSerial[cursorSlot] == serial);
++    assert(native_legacy_video_store[2] == 2 && ten.stored == ten.len);
++    tick();
++
++    // Same video mapping, new contents. A failed UV write cannot reach present.
++    auto refresh = frame(2);
++    auto before = gB.presentCalls;
++    nv.failAt = nv.calls + 33;
++    submit(refresh);
++    assert(nv.calls == nv.failAt && gB.presentCalls == before && !panel.latchRequest);
++    assert(native_legacy_video_store[3] == 1 && slots.reservedSlotMask == 0);
++    nv.failAt = 0;
++    auto remote = frame(2);
++    assert(panel.validateSwapMultiLayer(&remote));
++    nv.flags = kIOMemoryRemote;
++    assert(panel.kickOnceMultiLayer(&remote));
++    assert(gB.presentCalls == before && native_legacy_video_store[3] == 2);
++    nv.flags = 0;
++
++    // Both halves must progress after a wake. Never consume pollLatched
++    // for the waiting half, even when the normal 50 ms threshold expires.
++    slots.needsWakeFrame = true;
++    splitSample = (uint64_t(40)<<32) | 30;
++    auto awake = frame(15);
++    submit(awake);
++    assert(!gB.lastFastFlip && gB.presentCalls == before + 1 && slots.pendingWakeFrame);
++    assert(ten.stored == ten.len*2);
++    const auto polls = gB.pollLatchedCalls;
++    ++splitSample;
++    gNowUs += 51000;
++    tick();
++    assert(gB.pollLatchedCalls == polls && panel.latchRequest == &awake);
++    splitSample += uint64_t(1)<<32;
++    tick();
++    assert(gB.pollLatchedCalls == polls+1 && !panel.latchRequest && !slots.pendingWakeFrame);
++    // A new descriptor after a fence, or a page operation that runs out of
++    // budget, must leave the previously confirmed frame on screen.
++    before = gB.presentCalls;
++    static FakeSurface *changing;
++    changing = &left;
++    nv.onStore = [] { changing->mem = nullptr; };
++    auto remap = frame(2);
++    submit(remap);
++    assert(native_legacy_video_store[7] == 1 && !panel.latchRequest && gB.presentCalls == before);
++    left.mem = &nv;
++    nv.onStore = [] { gNowUs += 51000; };
++    auto slow = frame(2);
++    submit(slow);
++    assert(native_legacy_video_store[3] == 3 && !panel.latchRequest && gB.presentCalls == before);
++    nv.onStore = nullptr;
++
++    // An unavailable or reset sample cannot satisfy a wake confirmation.
++    slots.needsWakeFrame = true;
++    splitSample = 0;
++    auto reset = frame(15);
++    submit(reset);
++    assert(panel.latchRequest == &reset);
++    const auto pollsAtReset = gB.pollLatchedCalls;
++    splitSample = (uint64_t(60)<<32) | 50;
++    tick();
++    splitSample = (uint64_t(2)<<32) | 1;
++    tick();
++    assert(gB.pollLatchedCalls == pollsAtReset && slots.pendingWakeFrame);
++    splitSample = (uint64_t(3)<<32) | 2;
++    tick();
++    assert(!panel.latchRequest && !slots.pendingWakeFrame);
++
++    // A clone of one video is not a second backing, even in a four-plane frame.
++    auto distinct = native_legacy_plane_stats[26];
++    images[2] = &left;
++    auto clone = frame(15);
++    submit(clone);
++    assert(panel.latchRequest == &clone);
++    tick();
++    assert(native_legacy_plane_stats[25] == 0x6f3 && native_legacy_plane_stats[26] == distinct);
++    for (auto &slot : slots.slots) if (slot.memory) slot.memory->complete();
++    gDpuBackendOps = &v2Ops;
++    std::puts("PASS sheng desktop + NV12 + P010 + cursor, store rejection, cursor move and split wake");
++}
+diff --git a/package/tests/sheng_dpu9_layers_host.cpp b/package/tests/sheng_dpu9_layers_host.cpp
+new file mode 100644
+index 0000000..25d4659
+--- /dev/null
++++ b/package/tests/sheng_dpu9_layers_host.cpp
+@@ -0,0 +1,123 @@
++// SPDX-License-Identifier: BSD-2-Clause-Patent
++// Exercise the real early and activated display publishers with a small IORegistry mock.
++#include "NativeDpuBackend.h"
++#include <cassert>
++#include <cstdio>
++#include <cstring>
++#include <map>
++#include <string>
++
++using Values = std::map<std::string,uint64_t>;
++struct OSNumber {
++    uint64_t value;
++    static OSNumber *withNumber(uint64_t value, unsigned) { return new OSNumber{value}; }
++    void release() { delete this; }
++};
++struct OSDictionary {
++    Values values;
++    static OSDictionary *withCapacity(unsigned) { return new OSDictionary; }
++    static OSDictionary *withDictionary(const OSDictionary *d) { return new OSDictionary(*d); }
++    bool setObject(const char *name, OSNumber *value) { values[name]=value->value; return true; }
++    void removeObject(const char *name) { values.erase(name); }
++    void release() { delete this; }
++};
++#define OSDynamicCast(type, obj) static_cast<type *>(obj)
++#define OSSafeReleaseNULL(obj) do { if (obj) (obj)->release(); (obj)=nullptr; } while (0)
++#define NATIVE_LEGACY_HAS_PLANAR_IOSURFACE 1
++constexpr bool kOSBooleanTrue=true, kOSBooleanFalse=false;
++static const NativeDpuBackendOps *gDpuBackendOps;
++static bool planar=true;
++static bool nativeYuvPlaneBindingsPresent() { return planar; }
++static bool native_dpu_ubwc_ready() { return true; }
++static uint32_t native_ufs_dpu_state=1u<<31;
++static void native_ufs_dpu_map() {}
++static unsigned requested=0;
++static bool PE_parse_boot_argn(const char *arg, unsigned *value, size_t) {
++    if (!requested || strcmp(arg,"dpu-layers")) return false;
++    *value=requested;
++    return true;
++}
++struct Registry {
++    bool primary=true;
++    struct State {unsigned maxLayers;bool ubwcEnabled,yuvEnabled,dedicatedCursor;} *ml=nullptr;
++    Values flags;
++    std::map<std::string,OSDictionary> dictionaries;
++    std::string fail;
++    std::string last;
++    OSDictionary *getProperty(const char *key) {
++        return dictionaries.count(key)?&dictionaries.at(key):nullptr;
++    }
++    void removeProperty(const char *key) { flags.erase(key); dictionaries.erase(key); }
++    bool setProperty(const char *key, OSDictionary *value) {
++        if (fail==key) { fail.clear();return false; }
++        dictionaries[key]=*value;
++        last=key;
++        return true;
++    }
++    bool setProperty(const char *key, uint64_t value, unsigned=0) {
++        if (fail==key) { fail.clear();return false; }
++        flags[key]=value;
++        last=key;
++        return true;
++    }
++#include "ShengDpu9Layers.inc"
++    ~Registry() { OSSafeReleaseNULL(singleLayerLimit); }
++    uint64_t count() const { return dictionaries.at("IOMFBNumLayers").values.at("MaxNumLayers"); }
++    void checkFallback() const {
++        assert(count()==1 && dictionaries.at("IOMFBNumLayers").values.at("FullFrameRequired")==1);
++        for (const auto key : {"CursorPlane","IOMFBSupportsGPLite","IOMFBDisableFlip",
++                               "IOMFBYUVSupportKey","IOMFBCompressionSupport"})
++            assert(!flags.count(key));
++        assert(!dictionaries.at("IOMFBScalingLimits").values.count("YUVLayer_MaxScale"));
++        assert(!dictionaries.at("IOMFBMaxSrcPixels").values.count("IOMFBCompressionSupport"));
++    }
++};
++int main() {
++    using namespace native_dpu;
++    NativeDpuBackendOps ops{};
++    ops.abiVersion=kBackendAbiVersionV2;
++    ops.structSize=sizeof(ops);
++    ops.capabilities=kCapDefaultMultiLayer|kCapMultiLayer|kCapDedicatedCursor|
++        kCapYuvNv12P010|kCapVideoCpuStore|kCapUbwcDirect;
++    ops.defaultMaxLayers=4;
++    Registry d{};
++    d.dictionaries["IOMFBScalingLimits"].values["RGBLayer_MaxScale"]=1;
++    d.dictionaries["IOMFBMaxSrcPixels"].values["pixels"]=1024;
++    d.publishInitialLayerProperties();
++    d.checkFallback();
++    gDpuBackendOps=&ops;
++    d.publishInitialLayerProperties();
++    assert(d.count()==4 && d.flags.at("CursorPlane")==3 && d.flags.at("IOMFBSupportsGPLite"));
++    assert(d.flags.at("IOMFBYUVSupportKey") && !d.flags.at("IOMFBYUV420UnSupported"));
++    assert(d.dictionaries.at("IOMFBScalingLimits").values.at("YUVLayer_MaxScale")==4);
++    assert(d.last=="IOMFBNumLayers");
++    planar=false;
++    d.publishInitialLayerProperties();
++    assert(!d.flags.count("IOMFBYUVSupportKey"));
++    planar=true;
++    ops.capabilities &= ~kCapVideoCpuStore;
++    d.publishInitialLayerProperties();
++    assert(!d.flags.count("IOMFBYUVSupportKey"));
++    ops.capabilities |= kCapVideoCpuStore;
++    ops.defaultMaxLayers=3;
++    requested=4;
++    d.publishInitialLayerProperties();
++    assert(d.count()==3 && d.flags.at("CursorPlane")==1 && !d.flags.count("IOMFBSupportsGPLite"));
++    requested=2;
++    d.publishInitialLayerProperties();
++    assert(d.count()==2 && d.flags.at("CursorPlane")==1);
++    requested=1;
++    d.publishInitialLayerProperties();
++    d.checkFallback();
++    Registry::State state{4,true,true,true};
++    d.ml=&state;
++    d.publishMultiLayerProperties();
++    assert(d.count()==4 && d.flags.at("CursorPlane")==3 && d.flags.at("IOMFBYUVSupportKey"));
++    for (auto key : {"IOMFBSupportsGPLite","CursorPlane","IOMFBNumLayers"}) {
++        d.fail=key;
++        d.publishMultiLayerProperties();
++        d.checkFallback();
++    }
++    assert(d.dictionaries.at("IOMFBScalingLimits").values.at("RGBLayer_MaxScale")==1);
++    std::puts("PASS sheng early and live properties, layer caps, explicit opt-out and failed publication");
++}
+diff --git a/package/tests/sheng_dpu9_video_host.cpp b/package/tests/sheng_dpu9_video_host.cpp
+index 7689d95..3e2160e 100644
+--- a/package/tests/sheng_dpu9_video_host.cpp
++++ b/package/tests/sheng_dpu9_video_host.cpp
+@@ -34,6 +34,13 @@ int main() {
+     right = 41;
+     gDpu9.io = {&m, mRdMdss, mWrMdss, mRdMdp, edgeWrite, mRdDsi, mWrDsi, mNow, mHbb, mBar,
+                 mNsToAbs, mSleepMs, mSchedDeferred, mCancelDeferred};
++#if defined(NATIVE_DPU_HAS_DEDICATED_CURSOR)
++    assert(ops->capabilities & native_dpu::kCapDedicatedCursor);
++    assert(ops->capabilities & native_dpu::kCapCursorPosition);
++    assert(ops->capabilities & native_dpu::kCapWakeCounters);
++    assert(ops->capabilities & native_dpu::kCapOpaqueRgbBase);
++    assert(nativeDpuBackendDefaultLayers(ops) == 3);
++#endif
+ #if defined(NATIVE_DPU_HAS_VIDEO_CPU_STORE)
+     assert(ops->capabilities & native_dpu::kCapVideoCpuStore);
+ #endif
+diff --git a/porting.toml b/porting.toml
+index 835aa40..410485b 100644
+--- a/porting.toml
++++ b/porting.toml
+@@ -443,7 +443,7 @@ result = "Bumped drivers/ShengUfs to d9cdb02ce0f9a601224612cbbc791dc71c101801 (U
+ id = "display"
+ status = "implemented"
+ components = ["GopFramebuffer"]
+-paths = ["package/*Display*", "package/*Framebuffer*", "package/*Backlight*", "package/AppleARMBacklight.cpp", "package/ShengDscPps.h", "package/ShengPanelPower.*", "package/ShengDpu9Backend.cpp", "package/ShengDp*", "package/ShengQmpDpTables.h", "package/GeniI2c*", "scripts/*display*", "scripts/*gop*", "scripts/*framebuffer*", "scripts/check-dpu9-backend-host.py", "scripts/gen-qmp-dp-table.py", "package/LidClamshell.h", "package/QcomQshPb.h", "package/QcomQshAls.h", "package/ShengAls.c", "package/ShengAlsHidCore.h", "package/ShengAlsHidService.cpp", "scripts/hid-event-service-26C5035r.json", "scripts/gen-hid-event-service-abi.py", "package/QcomTftpQrtr.h", "package/ShengTftp.c", "package/QcomFastrpcProto.h", "package/QcomFastrpcListener.h", "package/ShengSensorsVfs.h", "package/ShengSensorsRegistryData.h", "package/ShengFastRpc.cpp"]
++paths = ["package/*Display*", "package/*Framebuffer*", "package/*Backlight*", "package/AppleARMBacklight.cpp", "package/ShengDscPps.h", "package/ShengPanelPower.*", "package/ShengDpu9Backend.cpp", "package/ShengDp*", "package/ShengQmpDpTables.h", "package/GeniI2c*", "scripts/*display*", "scripts/*gop*", "scripts/*framebuffer*", "scripts/check-dpu9-backend-host.py", "scripts/gen-qmp-dp-table.py", "package/LidClamshell.h", "package/QcomQshPb.h", "package/QcomQshAls.h", "package/ShengAls.c", "package/ShengAlsHidCore.h", "package/ShengAlsHidService.cpp", "scripts/hid-event-service-26C5035r.json", "scripts/gen-hid-event-service-abi.py", "package/QcomTftpQrtr.h", "package/ShengTftp.c", "package/QcomFastrpcProto.h", "package/QcomFastrpcListener.h", "package/ShengSensorsVfs.h", "package/ShengSensorsRegistryData.h", "package/ShengFastRpc.cpp", "package/display/**", "package/tests/sheng_dpu9_*", "scripts/sheng_dpu9_frontend.py", "scripts/check-sheng-dpu9-frontend-host.py", "scripts/check-dpu9-planar-host.py", "scripts/check-plane-diag-host.py", "scripts/read-dpu9-frames.py"]
+ inputs = ["UEFI GOP framebuffer, stride, pixel format, splash reservation and board panel/backlight controls."]
+ configuration = ["Select GopFramebuffer; CONFIG_XNU_NATIVE_LEGACY_DISPLAY=y; artwork-display-gamut = sRGB.", "vsync=120 requests board display timing.", "dpu-scanout=2 lets the display pipes fetch the compositor surface through a stage 1 window of the display bank (TCR2 SEP 7); off by default. The flip waits for the GPU fence of the frame (always on).", "backlight=1 starts the backlight driver; backlight-control=0 leaves out backlight-control and the AppleARMBacklight metaclass answer."]
+ procedure = ["Verify GOP address, dimensions, stride and pixel layout before enabling presentation.", "Build the late display archive with the selected OS ABI records, then check display publication and frame presentation."]
+@@ -726,6 +726,27 @@ revision = "03752e64881af734a1b95e0be012194d6e590186"
+ command = "python3 scripts/check-dpu9-backend-host.py && python3 scripts/check-sheng-dp-host.py"
+ result = "ASan and UBSan passed with GopFramebuffer 082b3c8d and SM8550 e595ea04. The host submitted a desktop, two split NV12 surfaces and a cursor. Four VIG pipes were assigned and the four-layer count advanced once after both link counters advanced. Tests also covered per-pipe tap limits, reset, wrap, blank and stop. Four simultaneous layers still need device confirmation."
+ 
++[[area.evidence]]
++kind = "host"
++reference = "scripts/check-sheng-dpu9-frontend-host.py"
++revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
++command = "python3 scripts/check-sheng-dpu9-frontend-host.py && python3 scripts/check-display-standby-host.py"
++result = "ASan and UBSan passed with the pinned GopFramebuffer 9c23b508 and SM8550 e595ea04. The frontend confirmed a full RGB surface, NV12, P010 and a cursor in one simulated frame. A cloned video did not count as two backings. Tests covered early and live publication, one to four layers, cursor moves, failed stores, changed descriptors and a one-sided wake over 50 ms. The board backend confirmed two split NV12 planes with desktop and cursor. Device retest is pending."
++
++[[area.evidence]]
++kind = "host"
++reference = "scripts/build-gop-legacy-display-27.py"
++revision = "a5c17946fd3351568f6437670862502afb610509"
++command = "./unixnu build kernel --device ../UniXNU-sheng --os macos-27.3-26C5035r --kernelcache \"$UNIXNU_KERNELCACHE\""
++result = "The 26C5035r arm64e kernel built with UniXNU 45d3308c. Both display objects matched 483 ABI slots. The prelink included 91 components with zero unresolved closure references and zero stubbed functions. Device qualification is pending."
++
++[[area.evidence]]
++kind = "host"
++reference = "package/tests/sheng_dpu9_drag_host.cpp"
++revision = "b9dd283e650695ecda97f3a9ae8e56993ca423b9"
++command = "python3 scripts/check-sheng-dpu9-frontend-host.py && python3 scripts/check-dpu9-backend-host.py"
++result = "ASan and UBSan passed against GopFramebuffer 9c23b508 and SM8550 e595ea04. The staged backend matched full register programming through desktop rotation, split cursor crops and NV12/P010 movement, including a three-slot video case. With linear RGB and DP idle, 240 combined updates took 960 mock writes versus 19920 for forced full programming. The unmodified GOP header also passed the compatibility tests. Device retest pending."
++
+ [[area]]
+ id = "input"
+ status = "implemented"
+@@ -855,6 +876,13 @@ revision = "a8baa50ca20fe4d87d15ebc0edb8ddfeca6071d7"
+ command = "sysctl -n kern.unixnu_disp_diag"
+ result = "Xiaomi Pad 6S Pro 12 GiB, macOS 27.3 26C5035r, in a build of an earlier main with the same wake code: touch works after a cold boot, and two display wakes found the scan stopped, reloaded the firmware and received touches again. Lid closing was not tested."
+ 
++[[area.evidence]]
++kind = "host"
++reference = "scripts/check-vmm-hide-policy-host.py"
++revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
++command = "python3 scripts/check-vmm-hide-policy-host.py && python3 scripts/check-touch-lid-host.py && python3 scripts/check-touch-wake-host.py"
++result = "The pinned macOS process matcher accepted WindowServer and rejected partial and case-changed names. The entry list fits in 197 bytes and the iPadOS fixture has no such list. The touch lid and wake host models passed."
++
+ [[area]]
+ id = "keyboard"
+ status = "device-verified"
+@@ -1060,6 +1088,13 @@ revision = "03752e64881af734a1b95e0be012194d6e590186"
+ command = "python3 scripts/check-keyboard-cover-host.py && python3 scripts/check-keyboard-service-host.py"
+ result = "The display archive builder applies its new video flag only to ShengDpu9Backend. The keyboard cover and service host tests passed 8189 and 123 checks respectively."
+ 
++[[area.evidence]]
++kind = "host"
++reference = "scripts/build-gop-legacy-display-27.py"
++revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
++command = "python3 scripts/check-keyboard-cover-host.py && python3 scripts/check-keyboard-service-host.py"
++result = "The shared archive builder retained the keyboard cover components. Host checks passed for 8189 macOS and 5200 iPadOS keyboard HID cases, plus 123 keyboard service cases."
++
+ [[area]]
+ id = "gpu"
+ status = "implemented"
+@@ -1634,6 +1669,13 @@ revision = "03752e64881af734a1b95e0be012194d6e590186"
+ command = "python3 scripts/check-sheng-dp-host.py"
+ result = "With ShengUfs d9cdb02c and GopFramebuffer 082b3c8d, the compiled slot checks kept USB-C DP slots 4 through 7 separate from internal scanout and writeback slot 12. Both C and C++ DP core tests passed 302 checks."
+ 
++[[area.evidence]]
++kind = "host"
++reference = "scripts/check-sheng-dp-host.py"
++revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
++command = "python3 scripts/check-sheng-dp-host.py && python3 scripts/check-sheng-dp-pipe-host.py"
++result = "The external timing query preserved the live request. Repeated family queue clears kept the CTL_1 slot pinned until confirmation or a completed stop. Both C and C++ DisplayPort core tests passed 302 checks each and the pipe suite passed 2054. External output and mirroring still need device testing."
++
+ [[area]]
+ id = "network"
+ status = "implemented"
+@@ -2413,6 +2455,13 @@ revision = "03752e64881af734a1b95e0be012194d6e590186"
+ command = "python3 scripts/check-dpu9-planar-host.py"
+ result = "The 26C5035r fixture supplied seven distinct IOSurface bindings. Each null entry was rejected. The 24A446 fixture retained the zero and null fallbacks and did not select the video latch guard."
+ 
++[[area.evidence]]
++kind = "host"
++reference = "scripts/check-dpu9-planar-host.py"
++revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
++command = "python3 scripts/check-dpu9-planar-host.py"
++result = "Regenerated 29 methods, 211 names and the original bindings for slots 100 and 471. Missing planar and original bindings were rejected. The 24A446 fixture retained its timeout callback and fallback accessors."
++
+ [[area]]
+ id = "diagnostics"
+ status = "implemented"
+@@ -2857,6 +2906,20 @@ revision = "03752e64881af734a1b95e0be012194d6e590186"
+ command = "python3 scripts/check-dpu9-video-diag-host.py && python3 scripts/check-log-formats.py"
+ result = "The host rendered all 15 video counters in order, including maximum values, and checked the absent provider and output buffer boundary. All 174 IOLog calls used literal formats."
+ 
++[[area.evidence]]
++kind = "host"
++reference = "scripts/check-plane-diag-host.py"
++revision = "4e7314ce8fe6fd7e55b3b89087dbd467bb013993"
++command = "python3 scripts/check-plane-diag-host.py && python3 scripts/check-dpu9-video-diag-host.py && python3 scripts/check-log-formats.py"
++result = "Host tests checked proposal and latch masks, the distinct video pair count, 64-bit store counters, absent providers, maximum values and output bounds. The split video report passed and all 183 IOLog calls used literal formats. The offline frame reader consumed rendered counter rows, distinguished proposals from paired latches and rejected missing fields and cross-boot captures."
++
++[[area.evidence]]
++kind = "host"
++reference = "scripts/check-dpu9-video-diag-host.py"
++revision = "611012b11eaf63c5c9631144757cf74af945e759"
++command = "python3 scripts/check-dpu9-video-diag-host.py && python3 scripts/check-plane-diag-host.py && python3 scripts/check-log-formats.py"
++result = "Verified the motion and video rows with absent counters, ordered values, maximum values and the report length guard. Plane and video store parsing passed. All 183 IOLog calls used literal formats. Motion counts successful submissions. Panel confirmation still uses the layer latch counters."
++
+ [[area]]
+ id = "arm64e-os"
+ status = "planned"
+diff --git a/scripts/build-gop-legacy-display-27.py b/scripts/build-gop-legacy-display-27.py
+index 6f29bbf..bae2a41 100644
+--- a/scripts/build-gop-legacy-display-27.py
++++ b/scripts/build-gop-legacy-display-27.py
+@@ -14,7 +14,7 @@ from pathlib import Path
+ import struct
+ import subprocess
+ import sys
+-from kernel_target import ARCH, IOS_VERSION, TRIPLE
++from kernel_target import ARCH, IOS_VERSION, TRIPLE, check_object
+ 
+ _parser = argparse.ArgumentParser(add_help=False)
+ _parser.add_argument('--pagesize', default=os.environ.get('UNIXNU_PAGE_SIZE') or '16384')
+@@ -103,15 +103,26 @@ PROTOTYPES = {
+ # A macOS fixture carries its own prototypes (the reference labels plus the family hooks it implements).
+ PROTOTYPES = abi.get('prototypes', PROTOTYPES)
+ by_slot = {slot: name for name, slot in abi['methods'].items()}
++if MACOS:
++    # Both displays override cleanup. Only the internal one overrides setProperties.
++    # Qualified calls need the originals even when neither vtable imports them.
++    for slot, symbol, declaration in (
++        (100, '__ZN25IOMobileFramebufferLegacy13setPropertiesEP8OSObject', '_ZN15IORegistryEntry13setPropertiesEP8OSObject'),
++        (471, '__ZN25IOMobileFramebufferLegacy25clear_up_swap_queue_gatedEv', '_ZN25IOMobileFramebufferLegacy25clear_up_swap_queue_gatedEv'),
++    ):
++        require(abi['bindings'].get(symbol) == hex(slots[slot][0]) and
++                slots[slot][1] == discriminator(declaration), f'Invalid original binding for slot {slot}: {symbol}')
+ PLANAR_BINDINGS = {'_native_legacy_surface_plane_' + field for field in
+                    ('offset', 'stride', 'width', 'height', 'element', 'size')} | {'_native_legacy_surface_copy_value'}
+ HAS_PLANAR_IOSURFACE = all(int(abi['bindings'].get(symbol, '0'), 16) != 0 for symbol in PLANAR_BINDINGS)
+-require(HAS_PLANAR_IOSURFACE or PLANAR_BINDINGS.isdisjoint(abi['bindings']), 'Incomplete planar IOSurface bindings')
++require(HAS_PLANAR_IOSURFACE or (not MACOS and PLANAR_BINDINGS.isdisjoint(abi['bindings'])),
++        'Incomplete planar IOSurface bindings')
+ PURE_TARGET = int(abi['pure_target'], 16) if 'pure_target' in abi else slots[214][0]
+ pure = {i for i, (t, _) in enumerate(slots) if t == PURE_TARGET}
+ renames = []
+ for base, (name, suffix) in abi['names'].items():
+-    mangled = f'_ZN25IOMobileFramebufferLegacy{len(name)}{name}{suffix}'
++    cv = 'K' if PROTOTYPES.get(base, '').endswith(' const') else ''
++    mangled = f'_ZN{cv}25IOMobileFramebufferLegacy{len(name)}{name}{suffix}'
+     slot = abi['methods'].get(base) or int(base[len('opaque'):])
+     require(discriminator(mangled) == slots[slot][1], f'Reviewed name {name} has the diversity of slot {slot}')
+     renames.append(f'#define {base} {name}\n')
+@@ -124,6 +135,11 @@ MACOS_CONSTANTS = ('#define NATIVE_LEGACY_MACOS 1\n'
+     f"static constexpr unsigned kNotifyAsyncReference={N.get('async_reference', 0)},kNotifyMask={N.get('mask', 0)},kNotifyLastTime={N.get('last_time', 0)};\n"
+     ) if MACOS else ''
+ PROTECTION_DEFINE = '#define NATIVE_LEGACY_PROTECTION_BITS 1\n' if 'protectionBits' in abi['methods'] else ''
++CLEAR_QUEUE_DEFINE = (
++    '#define NATIVE_LEGACY_CLEAR_SWAP_QUEUE 1\n' if 'clear_up_swap_queue_gated' in abi['methods']
++    else '#define NATIVE_LEGACY_CANCEL_SWAPS 1\n'
++)
++DIGITAL_MODE_BLOCK_DEFINE = '#define NATIVE_LEGACY_DIGITAL_MODE_BLOCK 1\n' if 'getDigitalModeBlock' in abi['methods'] else ''
+ header = f'''// SPDX-License-Identifier: BSD-2-Clause-Patent
+ // Opaque ABI storage for the original iPadOS 27 (24A446) class, generated from {ABI_PATH.name}. Each original slot is declared
+ // under a name whose pointer-authentication discriminator is the original slot's diversity (the names below), so original
+@@ -139,8 +155,7 @@ static constexpr unsigned kRequestRect0={R['rect0']},kRequestRect1={R['rect1']},
+ #define NATIVE_LEGACY_LEAVES(LEAF) {leaves}
+ #define NATIVE_LEGACY_DEFAULT_SURFACE 1
+ #define NATIVE_LEGACY_HAS_PLANAR_IOSURFACE {int(HAS_PLANAR_IOSURFACE)}
+-#define NATIVE_LEGACY_CANCEL_SWAPS 1
+-{PROTECTION_DEFINE}{MACOS_CONSTANTS}static constexpr unsigned kLegacyDefaultSurface={D['default_surface']};
++{CLEAR_QUEUE_DEFINE}{DIGITAL_MODE_BLOCK_DEFINE}{PROTECTION_DEFINE}{MACOS_CONSTANTS}static constexpr unsigned kLegacyDefaultSurface={D['default_surface']};
+ {''.join(renames)}class IOMobileFramebufferLegacy : public IOService {{
+  OSDeclareAbstractStructors(IOMobileFramebufferLegacy)
+  unsigned char originalPrivate[{abi['instance_size']}-sizeof(IOService)];
+@@ -209,8 +224,56 @@ for i in range(BASE, len(slots)):
+         header += f' virtual __attribute__((deprecated("Unclassified ABI: never call from source"))) void opaque{i}();\n'
+ header += f'}};\nstatic_assert(sizeof(IOMobileFramebufferLegacy)=={abi["instance_size"]},"Actual original instance extent");\n'
+ (OUT / 'OriginalLegacyFramebufferABI.h').write_text(header)
+-print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay'], text=True), end='')
+ 
++# The board probe and the owned support code, compiled with the kernel's own C++ flags.
++r = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
++
++
++def compile_cpp(src, dst, extra=(), *, record=False):
++    cmd, args, i = [], r['arguments'], 0
++    while i < len(args):
++        value = args[i]
++        if value == r['file']:
++            cmd.append(str(src))
++        elif value == '-o':
++            cmd += ['-o', str(dst)]
++            i += 1
++        elif value in ('-MF', '-MT', '-MJ'):
++            i += 1
++        elif value == '-Xclang' and args[i + 1].startswith('-W'):
++            i += 1
++        elif not value.startswith('-W'):
++            cmd.append(value)
++        i += 1
++    cmd += ['-Os', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
++            '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
++    if record:
++        (OUT / 'compile-command.json').write_text(json.dumps(cmd, indent=2) + '\n')
++        result = subprocess.run(cmd, cwd=r['directory'], stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
++                                text=True, timeout=300)
++        (OUT / 'compile.log').write_text(result.stdout)
++        require(not result.returncode, result.stdout[-6000:])
++    else:
++        run(cmd, cwd=r['directory'])
++
++
++frontend = OUT / 'sheng-gop'
++paired = MACOS and BUILD == '26C5035r' and HAS_PLANAR_IOSURFACE
++if paired:
++    from sheng_dpu9_frontend import INCLUDES, OUTPUTS, stage_frontend
++
++    gop = ROOT / 'drivers/GopFramebuffer'
++    display = ROOT / 'kits/sheng/display'
++    stage_frontend(gop, display, frontend)
++    destination = OUT / 'NativeLegacyDisplay.o'
++    compile_cpp(frontend / 'NativeLegacyDisplay.cpp', destination,
++                ('-I', str(OUT), '-I', str(gop)), record=True)
++    check_object(destination.read_bytes(), 'NativeLegacyDisplay')
++    library = OUT / 'libNativeLegacyDisplay.a'
++    library.unlink(missing_ok=True)
++    run(['xcrun', 'ar', 'rcs', library, destination])
++else:
++    print(run(['python3', ROOT / 'scripts/build-arm-driver.py', 'NativeLegacyDisplay'], text=True), end='')
+ 
+ 
+ def macho(data):
+@@ -283,32 +346,9 @@ llvm = Path(run(['brew', '--prefix', 'llvm'], text=True).strip()) / 'bin'
+ late = OUT / 'NativeLegacyDisplay.late.o'
+ run([llvm / 'llvm-objcopy', '--remove-section=__DATA,__mod_init_func', '--globalize-symbol=__GLOBAL__sub_I_NativeLegacyDisplay.cpp', obj, late])
+ 
+-# The board probe and the owned support code, compiled with the kernel's own C++ flags.
+-r = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837/iokit/DEVELOPMENT/IOPlatformExpert.cpo.json').read_text().strip().rstrip(','))
+ source = ROOT / 'kits/sheng/LegacyDisplayProbe.cpp'
+ 
+ 
+-def compile_cpp(src, dst, extra=()):
+-    cmd, args, i = [], r['arguments'], 0
+-    while i < len(args):
+-        value = args[i]
+-        if value == r['file']:
+-            cmd.append(str(src))
+-        elif value == '-o':
+-            cmd += ['-o', str(dst)]
+-            i += 1
+-        elif value in ('-MF', '-MT', '-MJ'):
+-            i += 1
+-        elif value == '-Xclang' and args[i + 1].startswith('-W'):
+-            i += 1
+-        elif not value.startswith('-W'):
+-            cmd.append(value)
+-        i += 1
+-    cmd += ['-Os', '-Wall', '-Wextra', '-Werror', '-Wno-unused-parameter', '-Wno-unnecessary-virtual-specifier', '-Wno-c99-designator',
+-            '-Wno-reorder-init-list', '-Wno-deprecated-enum-enum-conversion', '-I', str(ROOT / '.cache/xnu-work/osfmk'), *extra]
+-    run(cmd, cwd=r['directory'])
+-
+-
+ def compile_c(src, dst, recipe='osfmk/DEVELOPMENT/startup.o.json', extra=()):
+     """A C board core with the flags of one kernel C file (osfmk for the cores, bsd for the VFS readers)."""
+     rc = json.loads((ROOT / 'build/xnu/ios-obj/DEVELOPMENT_ARM64_BCM2837' / recipe).read_text().strip().rstrip(','))
+@@ -678,10 +718,9 @@ USE_UPSTREAM_QCOM_DEVAUTH = False
+ board_objects = []
+ audio_extra = ('-DSHENG_NATIVE_IOA2_AUDIO=1', '-I', str(IOA2 / 'include')) if USE_NATIVE_IOA2_AUDIO else ()
+ dpu9_extra = ('-I', str(ROOT / 'drivers/GopFramebuffer'), '-I', str(ROOT / 'kits/Sm8550Platform'))
+-# Scope the split-panel video latch to this board object and the reviewed
+-# macOS fixture. Additional cursor and store capabilities need matching GOP headers.
+-if MACOS and BUILD == '26C5035r' and HAS_PLANAR_IOSURFACE:
+-    dpu9_extra += ('-DSHENG_DPU_PHYSICAL_DISPLAY=1',)
++if paired:
++    # Compile both translation units against the same optional capabilities.
++    dpu9_extra = ('-I', str(frontend), '-DSHENG_DPU_PHYSICAL_DISPLAY=1', *dpu9_extra)
+ for stem, extra in [('CpuFreqProbe', ()), ('ThermalProbe', ()), ('BoardClock', ()), ('GpuMemoryPool', ()), ('WifiProbe', ('-I', str(WIFI / 'include'))),
+                     ('WifiAwdl', ('-I', str(WIFI / 'include'))),
+                     ('BluetoothProbe', ('-I', str(BLUETOOTH / 'include'), '-I', str(ROOT / 'kits/Sm8550Platform'))),
+@@ -1250,6 +1289,11 @@ if stock_manifest:
+ sources += [USB / 'QcomDwc3.cpp', USB / 'QcomEusb2Phy.h', USB / 'QcomQmpUsb3.h', USB / 'QcomUcsi.h', ROOT / f'scripts/usb-xdci-{BUILD}.json', ROOT / f'scripts/usb-xhci-{BUILD}.json']
+ 
+ 
++if paired:
++    sources += [ROOT / 'scripts/sheng_dpu9_frontend.py', display / 'GopFramebuffer.patch']
++    sources += [frontend / name for name in (*OUTPUTS, *INCLUDES)]
++
++
+ def source_name(path):
+     try:
+         return str(path.relative_to(ROOT))
+@@ -1258,7 +1302,7 @@ def source_name(path):
+ 
+ 
+ (OUT / 'build-report.json').write_text(json.dumps(dict(
+-    page_size=PAGE_SIZE,
++    page_size=PAGE_SIZE, sheng_dpu9_frontend=paired,
+     source_sha256={source_name(p): sha(p) for p in sources}, generated_abi_sha256=sha(OUT / 'OriginalLegacyFramebufferABI.h'),
+     kernelcache_sha256=abi['kernelcache_sha256'], compiled_object_sha256=sha(obj), archive_sha256=sha(archive),
+     bindings={n: hex(v) for n, v in bindings.items()}, virtual_entries=len(slots), owned_entries=owned,
+diff --git a/scripts/check-dpu9-backend-host.py b/scripts/check-dpu9-backend-host.py
+index a5fb6f6..571ed25 100755
+--- a/scripts/check-dpu9-backend-host.py
++++ b/scripts/check-dpu9-backend-host.py
+@@ -1,5 +1,6 @@
+ #!/usr/bin/env python3
+ """Host ASan/UBSan test for package/ShengDpu9Backend.cpp."""
++import argparse
+ import subprocess
+ import sys
+ import tempfile
+@@ -17,12 +18,16 @@ def find_include(candidates, marker):
+ 
+ 
+ def main():
+-    gop = find_include([
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--gop', type=Path)
++    parser.add_argument('--kit', type=Path)
++    args = parser.parse_args()
++    gop = args.gop or find_include([
+         ROOT / 'drivers/GopFramebuffer',
+         ORG / 'GopFramebuffer',
+         ORG / 'UniXNU/drivers/GopFramebuffer',
+     ], 'NativeDpuBackend.h')
+-    sm8550 = find_include([
++    sm8550 = args.kit or find_include([
+         ROOT / 'kits/Sm8550Platform',
+         ORG / 'UniXNU-sm8550-common/kits/Sm8550Platform',
+         ORG / 'UniXNU/kits/Sm8550Platform',
+@@ -30,10 +35,13 @@ def main():
+ 
+     with tempfile.TemporaryDirectory(prefix='sheng-dpu9-') as td:
+         exe = Path(td) / 'sheng_dpu9_backend_host'
+-        for name, options in (
++        cases = [
+             ("sheng_dpu9_backend_host", []),
+             ("sheng_dpu9_video_host", ["-DSHENG_DPU_PHYSICAL_DISPLAY=1"]),
+-        ):
++        ]
++        if 'NATIVE_DPU_HAS_DEDICATED_CURSOR' in (gop / 'NativeDpuBackend.h').read_text():
++            cases.append(("sheng_dpu9_drag_host", ["-DSHENG_DPU_PHYSICAL_DISPLAY=1"]))
++        for name, options in cases:
+             subprocess.run([
+                 "clang++", "-std=c++17", "-Wall", "-Wextra", "-Werror",
+                 "-O1", "-g", "-fsanitize=address,undefined", *options,
+diff --git a/scripts/check-dpu9-planar-host.py b/scripts/check-dpu9-planar-host.py
+index 00300ee..ca0eca2 100755
+--- a/scripts/check-dpu9-planar-host.py
++++ b/scripts/check-dpu9-planar-host.py
+@@ -3,11 +3,16 @@
+ """Exercise both sheng display fixtures without building a kernel."""
+ import json
+ from pathlib import Path
++import runpy
++import shutil
+ import struct
+ import subprocess
+ import tempfile
++from types import SimpleNamespace
+ 
+ HERE = Path(__file__).resolve().parent
++PROPERTIES = '__ZN25IOMobileFramebufferLegacy13setPropertiesEP8OSObject'
++CLEANUP = '__ZN25IOMobileFramebufferLegacy25clear_up_swap_queue_gatedEv'
+ BUILDER = (HERE / 'build-gop-legacy-display-27.py').read_text()
+ 
+ 
+@@ -26,20 +31,56 @@ def generate(build, out, overrides=None):
+                struct=struct, support=support, ROOT=out)
+     exec(section('BASE = abi.get', "(OUT / 'OriginalLegacyFramebufferABI.h')"), env)
+     exec(section('support.write_text(', 'compile_cpp(support,'), env)
++    env['OUT'] = out
++    exec(section("frontend = OUT / 'sheng-gop'", 'if paired:'), env)
+     exec(section('dpu9_extra = ', 'for stem, extra in '), env)
+     stubs = support.read_text().partition('// Fixture omits planar IOSurface getters')[2]
+     enabled = build == '26C5035r'
+     assert env['HAS_PLANAR_IOSURFACE'] == enabled
+     assert f'#define NATIVE_LEGACY_HAS_PLANAR_IOSURFACE {int(enabled)}\n' in env['header']
+     assert ('-DSHENG_DPU_PHYSICAL_DISPLAY=1' in env['dpu9_extra']) == enabled
++    assert (str(out / 'sheng-gop') in env['dpu9_extra']) == enabled
++    assert ('#define NATIVE_LEGACY_CLEAR_SWAP_QUEUE 1' in env['header']) == enabled
++    assert ('#define NATIVE_LEGACY_DIGITAL_MODE_BLOCK 1' in env['header']) == enabled
++    assert ('#define NATIVE_LEGACY_CANCEL_SWAPS 1' in env['header']) != enabled
+     assert bool(stubs) == (not enabled)
+     return env, stubs
+ 
+ 
++def regenerate(mac, ipad):
++    gen = runpy.run_path(str(HERE / 'gen-board-abi.py'))
++    abi, slots = mac['abi'], mac['slots']
++    # Replay the reviewed oracle and family roles. The three v2 slots must be
++    # rediscovered from the actual declarations, independent of those roles.
++    oracle = {abi['methods'][label]: f'{len(method)}{method}E'
++              for label, (method, _) in gen['LEGACY_MACOS'].items()}
++    family = {label: abi['methods'][label] for label in gen['LEGACY_MACOS_FAMILY']}
++    result = gen['legacy_declarations'](ipad['abi'], slots, [d for _, d in slots],
++                                        mac['PURE_TARGET'], mac['BASE'], oracle, family)
++    for field, actual in zip(('methods', 'prototypes', 'names'), result):
++        assert actual == abi[field], (field, [k for k in actual.keys() | abi[field].keys()
++                                              if actual.get(k) != abi[field].get(k)])
++    assert slots[100] == (0xfffffe000ac2baec, 0x7c85)
++    assert slots[471] == (0xfffffe000ac26dbc, 0xa117)
++    originals = {PROPERTIES: slots[100][0], CLEANUP: slots[471][0]}
++    kc = SimpleNamespace(symbol=lambda entry, name: originals[name])
++    assert gen['legacy_original_bindings'](kc, 'family', slots) == {k: abi['bindings'][k] for k in originals}
++    print(f"PASS: regenerated {len(result[0])} methods, {len(result[2])} names and both original bindings")
++
++
+ with tempfile.TemporaryDirectory(prefix='sheng-planar-') as tmp:
+     out = Path(tmp)
+     mac, _ = generate('26C5035r', out)
+     ipad, stubs = generate('24A446', out)
++    if shutil.which('xcrun'):
++        regenerate(mac, ipad)
++    for symbol in (PROPERTIES, CLEANUP):
++        try:
++            generate('26C5035r', out, {symbol: '0x0'})
++        except SystemExit as error:
++            assert 'Invalid original binding' in str(error)
++        else:
++            raise AssertionError(f'Accepted a missing original for {symbol}')
+     names = mac['PLANAR_BINDINGS']
+     assert len(names) == len({int(mac['abi']['bindings'][n], 16) for n in names}) == 7
+     assert names.isdisjoint(ipad['abi']['bindings'])
+diff --git a/scripts/check-dpu9-video-diag-host.py b/scripts/check-dpu9-video-diag-host.py
+index ca3a2f8..6b7d331 100755
+--- a/scripts/check-dpu9-video-diag-host.py
++++ b/scripts/check-dpu9-video-diag-host.py
+@@ -8,7 +8,8 @@ import tempfile
+ 
+ source = (Path(__file__).resolve().parents[1] / 'package/BootDiagExport.c').read_text()
+ macro = source[source.index('#define DD_PUT'):source.index('static int unixnu_disp_diag SYSCTL_HANDLER_ARGS')]
+-video = source[source.index('    if (&native_dpu9_video_stats) {'):source.index('    if (&native_dpu9_layer_stats) {')]
++assert 'native_dpu9_motion_stats[7] __attribute__((weak_import))' in source
++video = source[source.index('    if (&native_dpu9_motion_stats) {'):source.index('    if (&native_dpu9_layer_stats) {')]
+ assert 'native_dpu9_video_stats[15] __attribute__((weak_import))' in source
+ program = r"""
+ #include <assert.h>
+@@ -16,10 +17,11 @@ program = r"""
+ #include <stdio.h>
+ #include <string.h>
+ #define BL_DC_STR
++#define native_dpu9_motion_stats (*motion)
+ #define native_dpu9_video_stats (*counters)
+ """ + macro + r"""
+ static char text[8192];
+-static const char *render(volatile uint32_t (*counters)[15], size_t start) {
++static const char *render(volatile uint32_t (*counters)[15], volatile uint32_t (*motion)[7], size_t start) {
+     enum { DispDiagCap = sizeof(text) };
+     memset(text, 0, sizeof(text));
+     size_t len = start;
+@@ -28,14 +30,21 @@ static const char *render(volatile uint32_t (*counters)[15], size_t start) {
+     return text + start;
+ }
+ int main(void) {
+-    volatile uint32_t stats[15];
++    volatile uint32_t stats[15], moves[7];
++    for (unsigned i = 0; i < 7; ++i) moves[i] = i+1;
+     for (unsigned i = 0; i < 15; ++i) stats[i] = i+1;
+-    assert(!*render(NULL,0) && !*render(&stats, sizeof(text)-420));
+-    assert(!strcmp(render(&stats,0),
++    assert(!*render(NULL,NULL,0) && !*render(&stats,&moves, sizeof(text)-420));
++    assert(!strcmp(render(&stats,&moves,0),
++        "[dpu9 motion] flip=1 cursor=2 combined=3 full=4 split_crop=5 fallback=6 video=7\n"
+         "[dpu9 video] armed=1 done=2 exit=3 skew=4 wait_left=5 wait_right=6 catchup=7 unavailable=8 reset=9 wait_both=10 periods=11/12/13/14 superseded=15\n"));
+     for (unsigned i = 0; i < 15; ++i) stats[i] = UINT32_MAX;
+-    const char *full = render(&stats, sizeof(text)-421);
+-    assert(strlen(full) < 420 && strstr(full, "superseded=4294967295\n"));
++    for (unsigned i = 0; i < 7; ++i) moves[i] = UINT32_MAX;
++    const char *onlyVideo = render(&stats, NULL, sizeof(text)-421);
++    assert(strlen(onlyVideo) < 420 && strstr(onlyVideo, "superseded=4294967295\n"));
++    const char *edge = render(&stats,&moves, sizeof(text)-421);
++    assert(strstr(edge, "video=4294967295\n") && !strstr(edge, "[dpu9 video]"));
++    const char *full = render(&stats,&moves, 0);
++    assert(strlen(full) < 840 && strstr(full, "superseded=4294967295\n"));
+     return 0;
+ }
+ """
+@@ -44,4 +53,4 @@ with tempfile.TemporaryDirectory(prefix='sheng-video-') as work:
+     subprocess.run([os.getenv('CC', 'cc'), '-x', 'c', '-std=c11', '-Wall', '-Wextra', '-Werror',
+                     '-fsanitize=address,undefined', '-o', str(exe), '-'], input=program, text=True, check=True)
+     subprocess.run([str(exe)], check=True)
+-print('PASS sheng DPU9 video report, optional counters, field order and boundary values')
++print('PASS sheng DPU9 video and motion reports, optional counters, field order and boundary values')
+diff --git a/scripts/check-plane-diag-host.py b/scripts/check-plane-diag-host.py
+new file mode 100755
+index 0000000..6850e31
+--- /dev/null
++++ b/scripts/check-plane-diag-host.py
+@@ -0,0 +1,116 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: BSD-2-Clause-Patent
++"""Compile the production plane report with an optional counter array."""
++from pathlib import Path
++import os
++import subprocess
++import sys
++import tempfile
++
++source = (Path(__file__).resolve().parents[1] / 'package/BootDiagExport.c').read_text()
++assert 'native_legacy_plane_stats[28] __attribute__((weak_import))' in source
++macro = source[source.index('#define DD_PUT'):source.index('static int unixnu_disp_diag SYSCTL_HANDLER_ARGS')]
++report = source[source.index('  if (&native_legacy_plane_stats) {'):source.index('  if (&native_legacy_swapstat) {')]
++
++program = r"""
++#include <assert.h>
++#include <stdint.h>
++#include <stdio.h>
++#include <string.h>
++#define BL_DC_STR
++#define native_legacy_plane_stats (*counters)
++""" + macro + r"""
++static char text[8192];
++static const char *render(volatile uint32_t (*counters)[28], size_t start) {
++    enum { DispDiagCap = sizeof(text) };
++    memset(text, 0, sizeof(text));
++    size_t len = start;
++""" + report + r"""
++    assert(len < sizeof(text) && len == start + strlen(text + start));
++    return text + start;
++}
++int main(void) {
++    volatile uint32_t stats[28];
++    for (unsigned i = 0; i < 28; ++i) stats[i] = i+1;
++    stats[25] = 0x6f3u;
++    assert(!*render(NULL, 0) && !*render(&stats, sizeof(text) - 420));
++    assert(!strcmp(render(&stats,0),
++        "[planes in] update=1/2/3/4 yuv=5/6/7/8 accepted_yuv=9 rejected_yuv=10 reject=11/12/13/14 detail=15/16/17/18/19 valid3=20 valid4=21\n"
++        "[planes out] dual=22 three_yuv=23 four_yuv=24 four_dual=25 desktop_pair_cursor=27 cursor=3 active=f yuv=6\n"));
++    fputs(render(&stats,0), stdout);
++    for(unsigned i=0; i<28; ++i) stats[i]=UINT32_MAX;
++    const char *max=render(&stats,0);
++    assert(strstr(max,"valid4=4294967295\n[planes out] dual=4294967295"));
++    assert(strstr(max,"desktop_pair_cursor=4294967295 cursor=15 active=f yuv=f\n"));
++    assert(strlen(render(&stats, sizeof(text)-421)) < 420);
++    return 0;
++}
++"""
++store = source[source.index('  if (&native_legacy_video_store) {'):source.index('  if (&native_legacy_plane_stats) {')]
++assert 'native_legacy_video_store[8] __attribute__((weak_import))' in source
++store_program = program.split('int main(void)')[0].replace(report, store).replace(
++    'native_legacy_plane_stats', 'native_legacy_video_store').replace('uint32_t (*counters)[28]', 'uint64_t (*counters)[8]')
++store_program += r"""
++int main(void) {
++    volatile uint64_t stats[8] = {1, 2, 3, 4, 4294967296ULL, 6, 7, UINT64_MAX};
++    assert(!*render(NULL, 0) && !*render(&stats, sizeof(text) - 420));
++    assert(!strcmp(render(&stats,0),
++        "[video store] nv12=1 p010=2 inherit=3 fail=4 bytes=4294967296 total_us=6 max_us=7 stale=18446744073709551615\n"));
++    fputs(render(&stats,0), stdout);
++    for (unsigned i=0; i<8; ++i) stats[i]=UINT64_MAX;
++    assert(strlen(render(&stats,0)) < 420);
++    return 0;
++}
++"""
++with tempfile.TemporaryDirectory(prefix='sheng-planes-') as work:
++    exe = Path(work) / 'plane-diag'
++    records = []
++    for case in (program, store_program):
++        subprocess.run([os.getenv('CC', 'cc'), '-x', 'c', '-std=c11', '-Wall', '-Wextra', '-Werror',
++                        '-fsanitize=address,undefined', '-o', str(exe), '-'], input=case, text=True, check=True)
++        records.append(subprocess.check_output([str(exe)], text=True))
++
++    session = 'kern.bootsessionuuid: 00000000-0000-4000-8000-000000000001\n'
++    clock = '[disp clock] uptime_us=10 mach_abs=20\n'
++    layers = '[dpu9 layers] n=0/1/2/3/4 present=0/2/3/4/5 latched=0/2/3/4/5\n'
++    before = session + clock + ''.join(records) + layers
++    later = before.replace('uptime_us=10 mach_abs=20', 'uptime_us=11 mach_abs=22')
++    proposed = later.replace('present=0/2/3/4/5', 'present=0/2/3/4/6')
++    latched = proposed.replace('latched=0/2/3/4/5', 'latched=0/2/3/4/6')
++    dual = latched.replace('four_dual=25', 'four_dual=26')
++    pair = dual.replace('desktop_pair_cursor=27', 'desktop_pair_cursor=28')
++    reader = Path(__file__).with_name('read-dpu9-frames.py')
++
++    def check(first, last, code, wanted=''):
++        args = [sys.executable, reader]
++        for name, data in [('before', first), ('after', last)]:
++            path = Path(work) / name
++            path.write_text(data)
++            args.append(path)
++        result = subprocess.run(args, capture_output=True, text=True)
++        assert result.returncode == code and wanted in result.stdout, (code, result)
++        assert '00000000-' not in result.stdout + result.stderr
++        if code == 2:
++            assert not result.stdout
++
++    check(before, later, 1, 'confirmed=0')
++    check(before, proposed, 1, 'present4=1 latched4=0')
++    check(before, latched, 1, 'confirmed=0')
++    check(before, dual, 1, 'confirmed=0')
++    check(before, pair.replace('four_dual=26', 'four_dual=25'), 1, 'confirmed=0')
++    check(before, pair.replace('latched=0/2/3/4/6', 'latched=0/2/3/4/5'), 1, 'confirmed=0')
++    check(before, pair, 0, 'desktop_pair_cursor=1 store_fail=0 stale=0 confirmed=1')
++    check(before, pair.replace('fail=4', 'fail=6'), 0, 'store_fail=2')
++    check(before.replace('four_dual=25', 'four_dual=4294967295'), pair.replace('four_dual=26', 'four_dual=0'),
++          0, 'four_dual=1')
++    check(before, pair.replace('00000000-', '10000000-'), 2)
++    check(before, before, 2)
++    check(pair, before, 2)
++    check(before, pair + layers, 2)
++    check(before, pair.replace('[video store]', '[other]'), 2)
++    check(before, pair.replace('four_dual=26', 'four_dual=24'), 2)
++    check(before, pair.replace('four_dual=26', 'four_dual=4294967296'), 2)
++    check(before, pair.replace('fail=4', 'fail=3'), 2)
++    check(before, pair.replace('fail=4', 'fail=18446744073709551616'), 2)
++print('PASS sheng frame reader with rendered plane and store rows, boot pairing, wraps and incomplete samples')
++print('PASS sheng plane counters, 64-bit video store, optional provider, reject order, atomic layout and boundary values')
+diff --git a/scripts/check-sheng-dp-host.py b/scripts/check-sheng-dp-host.py
+index 2181882..117c988 100644
+--- a/scripts/check-sheng-dp-host.py
++++ b/scripts/check-sheng-dp-host.py
+@@ -188,9 +188,68 @@ for marker in (
+ board_toml = (ROOT / 'board.toml').read_text()
+ if '"dp=3"' not in board_toml:
+     raise SystemExit('FAIL: board.toml macOS kernel_args missing "dp=3"')
+-cancel_fn = ext_src[ext_src.index('bool cancelSwapsAfterTimeout()'):ext_src.index('IOReturn collectCompletionReports(')]
+-if 'return false;' not in cancel_fn or 'return true;' in cancel_fn:
+-    raise SystemExit('FAIL: ShengExternalDisplay::cancelSwapsAfterTimeout() (macOS are_timings_enabled) must return false')
++# Querying timing during a flip cannot clear either timer. Clearing twice
++# releases the family request once, while the hardware flip remains pinned.
++latch = ext_src[ext_src.index('    void checkLatchComplete()'):ext_src.index('    void finishTransfer(')]
++queue = ext_src[ext_src.index('    void resetSwapQueue('):ext_src.index('    IOReturn collectCompletionReports(')]
++hooks = r'''
++#include <cassert>
++#include <cstdint>
++#define NATIVE_LEGACY_CLEAR_SWAP_QUEUE 1
++struct Timer {
++    unsigned cancels=0, arms=0;
++    void cancelTimeout() { ++cancels; }
++    void setTimeoutUS(unsigned) { ++arms; }
++};
++struct OriginalLegacySwapRequest {};
++struct IOMobileFramebufferLegacy {
++    unsigned clears=0;
++    virtual bool are_timings_enabled() const=0;
++    virtual void clear_up_swap_queue_gated() { ++clears; }
++};
++struct Test : IOMobileFramebufferLegacy {
++    bool pendingDpuStop=false, connected=true, transferred=true, detachedLatch=false, fenceCaptured=true;
++    bool pending=true;
++    int shownSlot=0, pendingSlot=1;
++    unsigned fenceTarget=1, fenceSince=1, latchFrameCount=20, count=20, kicks=0;
++    uint64_t latchStart=0;
++    Timer fence, latch;
++    Timer *fenceTimer=&fence, *latchTimer=&latch;
++    OriginalLegacySwapRequest request;
++    const OriginalLegacySwapRequest *latchRequest=&request, *fenceFor=&request;
++    uint64_t mach_absolute_time() { return 1000; }
++    void absolutetime_to_nanoseconds(uint64_t n, uint64_t *out) { *out=n; }
++    bool sheng_dp_dpu_flush_pending() { return pending; }
++    uint32_t sheng_dp_dpu_frame_count() { return count; }
++    void clearValidated() {}
++    void kickSwapQueue() { ++kicks; }
++    void finishTransfer(const OriginalLegacySwapRequest *) { assert(false); }
++''' + latch + queue + r'''
++};
++int main() {
++    Test t;
++    assert(!t.are_timings_enabled() && t.latchRequest && !t.fence.cancels && !t.latch.cancels);
++    t.clear_up_swap_queue_gated();
++    t.clear_up_swap_queue_gated();
++    assert(t.clears==2 && t.detachedLatch && !t.latchRequest && !t.fenceFor);
++    assert(t.fence.cancels==2 && !t.latch.cancels && t.shownSlot==0 && t.pendingSlot==1);
++    t.checkLatchComplete();
++    t.pending=false;
++    t.checkLatchComplete();
++    assert(t.latch.arms==2 && !t.kicks && t.pendingSlot==1);
++    ++t.count;
++    t.checkLatchComplete();
++    t.checkLatchComplete();
++    assert(!t.detachedLatch && t.shownSlot==1 && t.pendingSlot==-1 && t.kicks==1);
++}
++'''
++with tempfile.TemporaryDirectory(prefix='sheng-dp-queue-') as tmp:
++    exe = Path(tmp) / 'queue'
++    subprocess.run(['c++', '-x', 'c++', '-std=c++17', '-Wall', '-Wextra', '-Werror',
++                    '-fsanitize=address,undefined', '-', '-o', exe], input=hooks, text=True, check=True)
++    subprocess.run([exe], check=True)
++    print('PASS external timing query and repeated cancellation with an outstanding CTL_1 flush')
++
+ if 'native_legacy_ioav_color(2, 8, 0, 0, 0, 16,' in ext_src:
+     raise SystemExit('FAIL: ShengExternalDisplay.cpp must NOT use Colorimetry=16 (triggers b3a8/mtlFmt=550 crash on external display)')
+ 
+@@ -373,7 +432,7 @@ struct ExtHarness {
+     int pendingSlot = -1;
+     uint32_t activeWidth = 1920u;
+     uint32_t activeHeight = 1080u;
+-    bool pendingDpuStop = false;
++    bool pendingDpuStop = false, detachedLatch = true;
+     IOTimerEventSource timer{};
+     IOTimerEventSource *stopRetryTimer = &timer;
+ #include "ext_methods.inc"
+@@ -414,13 +473,13 @@ int main() {
+     gStopSucceeds = false;
+     const unsigned unmapsBefore = gUnmaps;
+     assert(!h.tryStopDpuAndReleaseSlots());
+-    assert(h.pendingDpuStop && h.timer.timeouts == 1u && h.timer.lastMs == 100u);
++    assert(h.pendingDpuStop && h.detachedLatch && h.timer.timeouts == 1u && h.timer.lastMs == 100u);
+     assert(gUnmaps == unmapsBefore && h.directSlots[s1].surface == &surf && gSlotMapped[kExtSmmuSlotBase + s1] != 0u);
+ 
+     // 5. Once stop succeeds, tryStopDpuAndReleaseSlots() cancels retry and cleanly releases all slots.
+     gStopSucceeds = true;
+     assert(h.tryStopDpuAndReleaseSlots());
+-    assert(!h.pendingDpuStop && h.timer.cancels == 1u && h.shownSlot == -1 && h.pendingSlot == -1);
++    assert(!h.pendingDpuStop && !h.detachedLatch && h.timer.cancels == 1u && h.shownSlot == -1 && h.pendingSlot == -1);
+     assert(gSlotMapped[4] == 0u && gSlotMapped[5] == 0u && gSlotMapped[6] == 0u);
+     assert(surf.refs == 1 && linMem.refs == 1 && linMem.prepares == 0);
+     assert(compA.refs == 1 && compA.prepares == 0 && compB.refs == 1 && compB.prepares == 0);
+diff --git a/scripts/check-sheng-dpu9-frontend-host.py b/scripts/check-sheng-dpu9-frontend-host.py
+new file mode 100755
+index 0000000..cde501e
+--- /dev/null
++++ b/scripts/check-sheng-dpu9-frontend-host.py
+@@ -0,0 +1,134 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: BSD-2-Clause-Patent
++"""Run the pinned GOP swap tests and the sheng video, cursor and wake cases."""
++import argparse
++import os
++from pathlib import Path
++import shutil
++import subprocess
++import sys
++import tempfile
++
++from sheng_dpu9_frontend import INPUTS, OUTPUTS, stage_frontend
++
++HERE = Path(__file__).resolve().parent
++ROOT = HERE.parent
++DISPLAY = ROOT / 'package/display'
++TESTS = ROOT / 'package/tests'
++
++
++def once(text, old, new):
++    if text.count(old) != 1:
++        raise ValueError(f'Unexpected public test fixture near {old!r}')
++    return text.replace(old, new)
++
++
++def check_staging(gop, target):
++    original = {name: (gop / name).read_bytes() for name in INPUTS}
++    stage_frontend(gop, DISPLAY, target)
++    staged = {name: (target / name).read_bytes() for name in OUTPUTS}
++    source = target.parent / 'changed'
++    source.mkdir()
++    for name, data in original.items():
++        (source / name).write_bytes(data)
++    for name, data in original.items():
++        (source / name).write_bytes(data + b'\n')
++        try:
++            stage_frontend(source, DISPLAY, target)
++        except ValueError as exc:
++            assert name in str(exc)
++        else:
++            raise AssertionError(f'Accepted a changed {name}')
++        (source / name).write_bytes(data)
++    try:
++        stage_frontend(source, DISPLAY, source)
++    except ValueError:
++        pass
++    else:
++        raise AssertionError('Allowed writing into the shared driver')
++    assert all((target / key).read_bytes() == staged[key] for key in OUTPUTS)
++    assert all((gop / key).read_bytes() == data for key, data in original.items())
++    print('PASS isolated sheng staging and changed input refusal', flush=True)
++
++
++def run_layers(gop, target):
++    tests = target / 'Test'
++    tests.mkdir()
++    shutil.copyfile(gop / 'Test/test_dpu_backend.cpp', tests / 'test_dpu_backend.cpp')
++    for source in [TESTS / 'sheng_dpu9_layers_host.cpp', tests / 'test_dpu_backend.cpp']:
++        exe = target / source.stem
++        subprocess.run([os.environ.get('CXX', 'clang++'), '-std=c++17', '-Wall', '-Wextra', '-Werror',
++                        '-Wno-pointer-bool-conversion', '-Wno-tautological-pointer-compare',
++                        '-fsanitize=address,undefined', '-fno-sanitize-recover=all', '-O1', '-g',
++                        '-I', target, source, '-o', exe], check=True)
++        subprocess.run([exe], check=True)
++
++
++def run_swaps(gop, target):
++    # Use the existing display, queue, latch and producer mocks. Extend only
++    # the test doubles and add board cases after the public assertions.
++    for header in gop.glob('*.h'):
++        if header.name not in OUTPUTS:
++            shutil.copyfile(header, target / header.name)
++    source = (gop / 'Test/check-multilayer.py').read_text()
++    # The stock source checks also cover methods kept in the board includes.
++    source = once(source, 'text = source.read_text()', '''text = source.read_text()
++for inc in repo.glob('ShengDpu9*.inc'):
++    text = text.replace(f'#include "{inc.name}"', inc.read_text())''')
++    source = once(source, 'struct IOMemoryDescriptor : OSObject {', '''
++#include "ShengDpu9Motion.h"
++enum { kIOMemoryRemote = 1, kIOMemoryIncoherentIOStore = 2 };
++static uint64_t splitSample;
++extern "C" uint64_t native_dpu_wake_counters(const NativeDpuBackendOps *) { return splitSample; }
++static volatile uint64_t native_legacy_video_store[8];
++static volatile uint32_t native_legacy_plane_stats[28];
++struct IOMemoryDescriptor : OSObject {
++    unsigned flags = 0, calls = 0, failAt = 0;
++    uint64_t stored = 0, first = 0, last = 0;
++    void (*onStore)() = nullptr;
++    unsigned getFlags() const { return flags; }
++    IOReturn performOperation(unsigned op, uint64_t off, uint64_t n) {
++        assert(prepared && op == kIOMemoryIncoherentIOStore && n && n <= 4096 - (off & 4095));
++        assert(off + n <= len);
++        if (!calls) first = off;
++        if (++calls == failAt) return -1;
++        stored += n;
++        last = off + n;
++        if (onStore) onStore();
++        return kIOReturnSuccess;
++    }''')
++    source = once(source, 'static bool nativeReadSurfaceVideo(OSObject *, uint32_t, const native_dpu::Geometry &, native_dpu::VideoInfo &) { return false; }', '''
++static bool nativeReadSurfaceVideo(OSObject *obj, uint32_t format, const native_dpu::Geometry &geom,
++                                   native_dpu::VideoInfo &out) {
++    auto *s = static_cast<FakeSurface *>(obj);
++    const uint64_t row = s->stride, plane = row * s->h, elem = row / s->w;
++    const native_dpu::VideoPlane p[2] = {{0,row,s->w,s->h,elem,plane},
++                                       {plane,row,s->w/2,s->h/2,elem*2,plane/2}};
++    return native_dpu::validateVideo(format, geom, p, s->alloc, 709, out);
++}''')
++    source = once(source, '    /* Cleanup allocated mock slots cleanly for LeakSanitizer. */',
++                  '    #include "sheng_dpu9_frontend_host.inc"\n    /* Cleanup allocated mock slots cleanly for LeakSanitizer. */')
++    shutil.copyfile(TESTS / 'sheng_dpu9_frontend_host.inc', target / 'sheng_dpu9_frontend_host.inc')
++    script = target / 'swaps.py'
++    script.write_text(source)
++    subprocess.run([sys.executable, script, target / 'NativeLegacyDisplay.cpp'], check=True)
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('--gop', type=Path, default=ROOT.parent / 'UniXNU/drivers/GopFramebuffer')
++    parser.add_argument('--kit', type=Path)
++    args = parser.parse_args()
++    with tempfile.TemporaryDirectory(prefix='sheng-dpu9-host-') as tmp:
++        target = Path(tmp) / 'frontend'
++        check_staging(args.gop, target)
++        run_layers(args.gop, target)
++        run_swaps(args.gop, target)
++        backend = [sys.executable, HERE / 'check-dpu9-backend-host.py', '--gop', target]
++        if args.kit:
++            backend.extend(['--kit', args.kit])
++        subprocess.run(backend, check=True)
++
++
++if __name__ == '__main__':
++    main()
+diff --git a/scripts/check-vmm-hide-policy-host.py b/scripts/check-vmm-hide-policy-host.py
+index f97517e..0ba9218 100755
+--- a/scripts/check-vmm-hide-policy-host.py
++++ b/scripts/check-vmm-hide-policy-host.py
+@@ -21,11 +21,12 @@ PATCH = (ROOT.parent / 'UniXNU' / 'profiles' / 'os' / 'macos-27.3-26C5035r' / 'p
+ # ControlCenter (whose AirPlayReceiverKit refuses to start the receiver while kern.hv_vmm_present reads 1),
+ # wifip2pd (which rejects all XPC clients for AWDL/AirDrop while kern.hv_vmm_present reads 1), and
+ # Weather/WeatherWidget (whose VFX.framework disables Tier-2 argument-buffer encoding while kern.hv_vmm_present reads 1).
++# WindowServer must see the physical internal display to offer independent YUV planes.
+ REQUIRED = ('adid', 'fairplayd', 'fairplaydeviceidentityd', 'akd', 'corebrightnessd', 'apsd', 'identityservicesd',
+             'imagent', 'AirPlayXPCHelper', 'AirPlayUIAgent', 'sharingd', 'rapportd', 'ControlCenter', 'wifip2pd',
+-            'Weather', 'WeatherWidget')
++            'Weather', 'WeatherWidget', 'WindowServer')
+ # Readers that must keep seeing the virtual machine (AMFI reads the device tree; these read the sysctl).
+-NOT_HIDDEN = ('WindowServer', 'watchdogd', 'launchd', 'ControlCenterHelper', 'Control', 'AirPlay Receiver', 'wifip2p',
++NOT_HIDDEN = ('WindowServerHelper', 'windowserver', 'WindowServe', 'watchdogd', 'launchd', 'ControlCenterHelper', 'Control', 'AirPlay Receiver', 'wifip2p',
+               'WeatherApp', 'WeatherIntents')
+ 
+ 
+diff --git a/scripts/gen-board-abi.py b/scripts/gen-board-abi.py
+index 74eaba4..9ed6925 100644
+--- a/scripts/gen-board-abi.py
++++ b/scripts/gen-board-abi.py
+@@ -43,10 +43,17 @@ LEGACY_PROTOTYPES = {
+     'getRefreshAttributes': 'bool getRefreshAttributes(uint64_t *,bool)',
+     'collectCompletionReports': 'IOReturn collectCompletionReports(uint32_t,void *,uint32_t *,uint32_t)=0',
+     'applyStateRequest': 'int applyStateRequest(OriginalLegacyStateRequest *,bool)',
+-    'cancelSwapsAfterTimeout': 'bool cancelSwapsAfterTimeout()',
+     'create_default_fb_surface': 'void create_default_fb_surface()',
+     'protectionBits': 'uint64_t protectionBits()',
+ }
++# Preserve the reviewed macOS spellings, including the five-digit opaque name.
++# Slot 470 is a const query, independent of the family's queue cleanup.
++LEGACY_MACOS_V2 = {
++    'are_timings_enabled': ('are_timings_enabled', 'bool are_timings_enabled() const'),
++    'clear_up_swap_queue_gated': ('clear_up_swap_queue_gated', 'void clear_up_swap_queue_gated()'),
++    'getDigitalModeBlock': ('opaque333_35712',
++                            'IOReturn getDigitalModeBlock(task_t,uint32_t,uint32_t,const uint64_t *,uint32_t,uint8_t *,size_t) const'),
++}
+ # The slots the macOS family leaves pure that the reference build's fixtures do not name, with the oracle's method name: the
+ # backend implements them as the virtual-machine display does. Every other family slot keeps the family's own code.
+ LEGACY_MACOS = {
+@@ -167,7 +174,7 @@ def opaque_names(requests):
+ 
+ def mangled_suffixes(cls, prototypes):
+     """The parameter part of each prototype's mangled name (after the method name), as clang mangles it."""
+-    lines = ['#include <stdint.h>', 'typedef int IOReturn; typedef struct task *task_t;',
++    lines = ['#include <stdint.h>', '#include <stddef.h>', 'typedef int IOReturn; typedef struct task *task_t;',
+              'struct OriginalLegacySwapRequest; struct OriginalLegacyStateRequest;', f'struct {cls} {{']
+     for label, prototype in prototypes.items():
+         declaration = prototype.split('=')[0].strip().replace(f'{label}(', f'P{label}X(')
+@@ -176,9 +183,9 @@ def mangled_suffixes(cls, prototypes):
+     for label, prototype in prototypes.items():
+         declaration = prototype.split('=')[0].strip()
+         returns, rest = declaration.split(f'{label}(', 1)
+-        params = rest.rsplit(')', 1)[0]
++        params, qualifiers = rest.rsplit(')', 1)
+         named = ','.join(f'{p} a{i}' if p.strip() else '' for i, p in enumerate(params.split(','))) if params.strip() else ''
+-        lines.append(f'{returns}{cls}::P{label}X({named}){{ {"" if returns.strip() == "void" else "return {};"} }}')
++        lines.append(f'{returns}{cls}::P{label}X({named}){qualifiers}{{ {"" if returns.strip() == "void" else "return {};"} }}')
+     with tempfile.TemporaryDirectory() as work:
+         source, obj = Path(work) / 'probe.cpp', Path(work) / 'probe.o'
+         source.write_text('\n'.join(lines) + '\n')
+@@ -279,28 +286,12 @@ def reference_roles(reference, diversities, extra=None):
+     return mapping
+ 
+ 
+-def legacy_fixture(kc, oracle, reference, build):
+-    entry, cls = 'com.apple.iokit.IOMobileGraphicsFamily', 'IOMobileFramebufferLegacy'
+-    start, slots = kc.vtable(entry, cls)
+-    pure = kc.pure()
+-    _, apd = oracle.vtable('com.apple.driver.AppleParavirtGPUIOGPUFamily', 'AppleParavirtDisplay')
+-    _, oracle_legacy = oracle.vtable(entry, cls)
+-    if [d for _, d in oracle_legacy] != [d for _, d in slots]:
+-        raise SystemExit('the oracle collection has another IOMobileFramebufferLegacy')
+-    required = []
+-    for slot, (target, diversity) in enumerate(slots):
+-        if target == pure:
+-            diversity = apd[slot][1]   # the concrete subclass's entry: the declaration's own discriminator
+-        required.append(diversity)
+-    base = kc.service_slots()
++def legacy_declarations(reference, slots, required, pure, base, oracle_names, family_slots):
++    """Rebuild the declaration maps independently of the kernel collection reader."""
++    cls = 'IOMobileFramebufferLegacy'
+     roles = reference_roles(reference, required, reference.get('caller_diversity'))
+-    methods = {label: roles[slot] for label, slot in reference['methods'].items()}
+-    if 'cancelSwapsAfterTimeout' not in methods:
+-        methods['cancelSwapsAfterTimeout'] = roles[366]
+-    oracle_names = {}
+-    for slot, (target, _) in enumerate(apd[:len(slots)]):
+-        for name in oracle.names.get(target, []):
+-            oracle_names.setdefault(slot, name)
++    methods = {label: roles[slot] for label, slot in reference['methods'].items()
++               if label != 'cancelSwapsAfterTimeout'}
+     prototypes = dict(LEGACY_PROTOTYPES)
+     for label, (method, prototype) in LEGACY_MACOS.items():
+         found = [slot for slot, name in oracle_names.items() if f'{len(method)}{method}E' in name]
+@@ -308,22 +299,70 @@ def legacy_fixture(kc, oracle, reference, build):
+             raise SystemExit(f'{label}: the oracle names {len(found)} slots {method}')
+         methods[label] = found[0]
+         prototypes[label] = prototype
+-    for label, slot in family_overrides(kc, slots).items():
++    for label, slot in family_slots.items():
+         methods[label] = slot
+         prototypes[label] = LEGACY_MACOS_FAMILY[label][1]
++    prototypes.update({label: prototype for label, (_, prototype) in LEGACY_MACOS_V2.items()})
++    suffixes = mangled_suffixes(cls, prototypes)
++    names = {}
++    for label, (name, prototype) in LEGACY_MACOS_V2.items():
++        cv = 'K' if prototype.endswith(' const') else ''
++        suffix = suffixes[label]
++        diversity = discriminator(f'_ZN{cv}{len(cls)}{cls}{len(name)}{name}{suffix}')
++        if required.count(diversity) != 1:
++            raise SystemExit(f'{label}: expected one slot with diversity {diversity:#x}')
++        methods[label] = required.index(diversity)
++        names[label] = [name, suffix]
+     if len(set(methods.values())) != len(methods):
+         raise SystemExit('two methods on one slot')
+     unimplemented = [slot for slot, (target, _) in enumerate(slots) if target == pure and slot not in methods.values()]
+     if unimplemented:
+         raise SystemExit(f'pure slots without a backend method: {unimplemented}')
+-    suffixes = mangled_suffixes(cls, prototypes)
+     prefix = f'_ZN{len(cls)}{cls}'
+     requests, labels = [], []
+     for slot in range(base, len(slots)):
+         label = next((k for k, v in methods.items() if v == slot), None)
++        if label in names:
++            continue
+         requests.append((prefix, slot, suffixes[label] if label else 'Ev', required[slot]))
+         labels.append(label or f'opaque{slot}')
+-    names = {label: [name, request[2]] for label, name, request in zip(labels, opaque_names(requests), requests)}
++    names.update({label: [name, request[2]] for label, name, request in zip(labels, opaque_names(requests), requests)})
++    return methods, prototypes, names
++
++
++def legacy_original_bindings(kc, entry, slots):
++    bindings = {}
++    for symbol, declaration in (
++        ('__ZN25IOMobileFramebufferLegacy25clear_up_swap_queue_gatedEv', '_ZN25IOMobileFramebufferLegacy25clear_up_swap_queue_gatedEv'),
++        ('__ZN25IOMobileFramebufferLegacy13setPropertiesEP8OSObject', '_ZN15IORegistryEntry13setPropertiesEP8OSObject'),
++    ):
++        target = kc.symbol(entry, symbol)
++        if slots.count((target, discriminator(declaration))) != 1:
++            raise SystemExit(f'{symbol}: original implementation does not match its vtable entry')
++        bindings[symbol] = hex(target)
++    return bindings
++
++
++def legacy_fixture(kc, oracle, reference, build):
++    entry, cls = 'com.apple.iokit.IOMobileGraphicsFamily', 'IOMobileFramebufferLegacy'
++    start, slots = kc.vtable(entry, cls)
++    pure = kc.pure()
++    _, apd = oracle.vtable('com.apple.driver.AppleParavirtGPUIOGPUFamily', 'AppleParavirtDisplay')
++    _, oracle_legacy = oracle.vtable(entry, cls)
++    if [d for _, d in oracle_legacy] != [d for _, d in slots]:
++        raise SystemExit('the oracle collection has another IOMobileFramebufferLegacy')
++    required = []
++    for slot, (target, diversity) in enumerate(slots):
++        if target == pure:
++            diversity = apd[slot][1]   # the concrete subclass's entry: the declaration's own discriminator
++        required.append(diversity)
++    base = kc.service_slots()
++    oracle_names = {}
++    for slot, (target, _) in enumerate(apd[:len(slots)]):
++        for name in oracle.names.get(target, []):
++            oracle_names.setdefault(slot, name)
++    methods, prototypes, names = legacy_declarations(
++        reference, slots, required, pure, base, oracle_names, family_overrides(kc, slots))
+     getters = {'_native_legacy_surface_descriptor': ('com.apple.iokit.IOSurface', '__ZNK9IOSurface19getMemoryDescriptorEv'),
+                '_native_legacy_surface_width': ('com.apple.iokit.IOSurface', '__ZNK9IOSurface8getWidthEv'),
+                '_native_legacy_surface_height': ('com.apple.iokit.IOSurface', '__ZNK9IOSurface9getHeightEv'),
+@@ -353,6 +392,7 @@ def legacy_fixture(kc, oracle, reference, build):
+     bindings = kc.bindings(entry, cls)
+     for name, (owner, symbol) in getters.items():
+         bindings[name] = hex(kc.symbol(owner, symbol))
++    bindings.update(legacy_original_bindings(kc, entry, slots))
+     # The accessors are plain loads; their code is checked, so a moved field cannot hide behind the name.
+     checks = [[bindings[name], kc.code(int(bindings[name], 16), 12).hex()] for name in
+               ('_native_legacy_surface_descriptor', '_native_legacy_surface_width', '_native_legacy_surface_height',
+diff --git a/scripts/legacy-display-26C5035r.json b/scripts/legacy-display-26C5035r.json
+index 9719765..fe8acb3 100644
+--- a/scripts/legacy-display-26C5035r.json
++++ b/scripts/legacy-display-26C5035r.json
+@@ -1956,7 +1956,6 @@
+   "collectCompletionReports": 462,
+   "applyStateRequest": 479,
+   "create_default_fb_surface": 420,
+-  "cancelSwapsAfterTimeout": 470,
+   "setNotifyTagMaskGated": 318,
+   "factoryPortal": 361,
+   "executeFactoryConfigurations": 362,
+@@ -1970,7 +1969,10 @@
+   "getColorRemapMode": 313,
+   "swapSetColorMatrix": 343,
+   "finfoSupportIOSharedQueue": 461,
+-  "protectionBits": 367
++  "protectionBits": 367,
++  "are_timings_enabled": 470,
++  "clear_up_swap_queue_gated": 471,
++  "getDigitalModeBlock": 333
+  },
+  "leaves": [],
+  "prototypes": {
+@@ -1985,7 +1987,6 @@
+   "getRefreshAttributes": "bool getRefreshAttributes(uint64_t *,bool)",
+   "collectCompletionReports": "IOReturn collectCompletionReports(uint32_t,void *,uint32_t *,uint32_t)=0",
+   "applyStateRequest": "int applyStateRequest(OriginalLegacyStateRequest *,bool)",
+-  "cancelSwapsAfterTimeout": "bool cancelSwapsAfterTimeout()",
+   "create_default_fb_surface": "void create_default_fb_surface()",
+   "setNotifyTagMaskGated": "IOReturn setNotifyTagMaskGated(uint32_t,void *,uint32_t)=0",
+   "factoryPortal": "IOReturn factoryPortal(void *,task_t)=0",
+@@ -2000,7 +2001,10 @@
+   "getColorRemapMode": "IOReturn getColorRemapMode(uint32_t *)",
+   "swapSetColorMatrix": "IOReturn swapSetColorMatrix(void *,uint32_t,uint32_t)",
+   "finfoSupportIOSharedQueue": "bool finfoSupportIOSharedQueue()",
+-  "protectionBits": "uint64_t protectionBits()"
++  "protectionBits": "uint64_t protectionBits()",
++  "are_timings_enabled": "bool are_timings_enabled() const",
++  "clear_up_swap_queue_gated": "void clear_up_swap_queue_gated()",
++  "getDigitalModeBlock": "IOReturn getDigitalModeBlock(task_t,uint32_t,uint32_t,const uint64_t *,uint32_t,uint8_t *,size_t) const"
+  },
+  "bindings": {
+   "__ZN25IOMobileFramebufferLegacyC2EPK11OSMetaClass": "0xfffffe000ac244b4",
+@@ -2029,7 +2033,9 @@
+   "_native_legacy_ioav_timing": "0xfffffe000a7e8d68",
+   "_native_legacy_ioav_timing_colors": "0xfffffe000a7ea2ac",
+   "_native_legacy_ioav_color": "0xfffffe000a7e80c0",
+-  "_native_legacy_hotplug_notify": "0xfffffe000ac2e954"
++  "_native_legacy_hotplug_notify": "0xfffffe000ac2e954",
++  "__ZN25IOMobileFramebufferLegacy25clear_up_swap_queue_gatedEv": "0xfffffe000ac26dbc",
++  "__ZN25IOMobileFramebufferLegacy13setPropertiesEP8OSObject": "0xfffffe000ac2baec"
+  },
+  "checks": [
+   [
+@@ -2312,10 +2318,6 @@
+    "opaque332_156573",
+    "Ev"
+   ],
+-  "opaque333": [
+-   "opaque333_112619",
+-   "Ev"
+-  ],
+   "opaque334": [
+    "opaque334_114864",
+    "Ev"
+@@ -2856,14 +2858,6 @@
+    "opaque469_114276",
+    "Ev"
+   ],
+-  "cancelSwapsAfterTimeout": [
+-   "opaque470_169538",
+-   "Ev"
+-  ],
+-  "opaque471": [
+-   "opaque471_150913",
+-   "Ev"
+-  ],
+   "opaque472": [
+    "opaque472_150163",
+    "Ev"
+@@ -2931,6 +2925,18 @@
+   "swapSetColorMatrix": [
+    "opaque343_100630",
+    "EPvjj"
++  ],
++  "are_timings_enabled": [
++   "are_timings_enabled",
++   "Ev"
++  ],
++  "clear_up_swap_queue_gated": [
++   "clear_up_swap_queue_gated",
++   "Ev"
++  ],
++  "getDigitalModeBlock": [
++   "opaque333_35712",
++   "EP4taskjjPKyjPhm"
+   ]
+  },
+  "caller_diversity": {},
+diff --git a/scripts/read-dpu9-frames.py b/scripts/read-dpu9-frames.py
+new file mode 100755
+index 0000000..64d5dfd
+--- /dev/null
++++ b/scripts/read-dpu9-frames.py
+@@ -0,0 +1,84 @@
++#!/usr/bin/env python3
++# SPDX-License-Identifier: BSD-2-Clause-Patent
++"""Compare two local sheng display samples. No device access or raw log output."""
++import argparse
++from pathlib import Path
++import re
++from uuid import UUID
++
++
++def sample(text):
++    lines = text.splitlines()
++
++    def row(label):
++        matches = [line[len(label):] for line in lines if line.startswith(label)]
++        if len(matches) != 1:
++            raise ValueError
++        return matches[0]
++
++    def values(label, spec, bits=32):
++        pattern = []
++        for token in spec.split():
++            name, _, count = token.partition(':')
++            pattern.append(re.escape(name) + '=' + '/'.join([r'([0-9]+)'] * int(count or '1')))
++        match = re.fullmatch(' '.join(pattern), row(label))
++        if not match:
++            raise ValueError
++        result = tuple(map(int, match.groups()))
++        if any(n >= 1 << bits for n in result):
++            raise ValueError
++        return result
++
++    boot = UUID(row('kern.bootsessionuuid: '))
++    if boot.version != 4:
++        raise ValueError
++    clock = values('[disp clock] ', 'uptime_us mach_abs', 64)
++    counts = values('[dpu9 layers] n=0/1/2/3/4 ', 'present:5 latched:5')
++    proposals = values('[planes in] ', 'update:4 yuv:4 accepted_yuv rejected_yuv reject:4 detail:5 valid3 valid4')
++    planes = re.fullmatch(
++        r'dual=([0-9]+) three_yuv=([0-9]+) four_yuv=([0-9]+) four_dual=([0-9]+) '
++        r'desktop_pair_cursor=([0-9]+) cursor=[0-3] active=[0-9a-f] yuv=[0-9a-f]',
++        row('[planes out] '))
++    if not planes:
++        raise ValueError
++    output = tuple(map(int, planes.groups()))
++    if max(output) >= 1 << 32:
++        raise ValueError
++    store = values('[video store] ', 'nv12 p010 inherit fail bytes total_us max_us stale', 64)
++    counters = (counts[4], counts[9], output[3], output[4], proposals[8], proposals[9])
++    return boot, clock, counters, (store[3], store[7])
++
++
++def compare(before, after):
++    a, start, first, old = sample(before)
++    b, end, last, new = sample(after)
++    if a != b or end[0] <= start[0] or end[1] <= start[1]:
++        raise ValueError
++    # Reject backwards counters and ambiguous deltas. Small wraps are valid.
++    delta = tuple((y - x) % (1 << 32) for x, y in zip(first, last))
++    if max(delta) >= 1 << 31 or any(y < x for x, y in zip(old, new)):
++        raise ValueError
++    present, latched, dual, pair, accepted, rejected = delta
++    fail, stale = (y - x for x, y in zip(old, new))
++    # The two providers are sampled separately. Require both confirmations.
++    result = bool(latched and dual and pair)
++    return result, (f'accepted_yuv={accepted} rejected_yuv={rejected} '
++                    f'present4={present} latched4={latched} four_dual={dual} desktop_pair_cursor={pair} '
++                    f'store_fail={fail} stale={stale} confirmed={int(result)}')
++
++
++def main():
++    parser = argparse.ArgumentParser(description=__doc__)
++    parser.add_argument('before', type=Path)
++    parser.add_argument('after', type=Path)
++    args = parser.parse_args()
++    try:
++        ok, report = compare(args.before.read_text(), args.after.read_text())
++    except (ValueError, OSError):
++        parser.error('Expected two complete, ordered display samples from the same boot')
++    print(report)
++    return 0 if ok else 1
++
++
++if __name__ == '__main__':
++    raise SystemExit(main())
+diff --git a/scripts/sheng_dpu9_frontend.py b/scripts/sheng_dpu9_frontend.py
+new file mode 100644
+index 0000000..7860c76
+--- /dev/null
++++ b/scripts/sheng_dpu9_frontend.py
+@@ -0,0 +1,43 @@
++# SPDX-License-Identifier: BSD-2-Clause-Patent
++"""Stage the sheng 26C5035r optional GOP interfaces in the device build directory."""
++import hashlib
++from pathlib import Path
++import subprocess
++import tempfile
++
++# Public GopFramebuffer 9c23b508 with the local sheng LCD identity/refresh patches applied.
++# Re-review both sides when changing the pin or the local LCD patches.
++INPUTS = {
++    'NativeDpuBackend.h': 'c21c6e8642d2a8e20922363d818cc26f1e69acc84a5462383347d44b1d0abee8',
++    'NativeLegacyDisplay.cpp': 'f8b8cee9f738db35f33ae17590bdf4eb47b4181a005b907def3a2887821ef6fc',
++}
++OUTPUTS = {
++    'NativeDpuBackend.h': 'b3aca771a29d7b314e35252cd18886cea7599eb58f38a3ed22f2ffc8520da221',
++    'NativeLegacyDisplay.cpp': '97694cc2bd43926cc26c16734ec6c3a7bdaa8613bd8f085c3835a13bfcfcfa08',
++}
++INCLUDES = ('ShengDpu9Motion.h', 'ShengDpu9Layers.inc', 'ShengDpu9Video.inc', 'ShengDpu9Planes.inc')
++
++
++def stage_frontend(gop: Path, display: Path, dest: Path) -> None:
++    """Use private copies so parallel builds and the shared driver remain independent."""
++    source, board = gop.resolve(strict=True), display.resolve(strict=True)
++    target = dest.resolve()
++    if dest.is_symlink() or target.is_relative_to(source) or target.is_relative_to(board):
++        raise ValueError('Expected a build directory separate from the display sources')
++    target.mkdir(parents=True, exist_ok=True)
++    with tempfile.TemporaryDirectory(dir=target, prefix='prepare-') as scratch:
++        work = Path(scratch)
++        for name, expected in INPUTS.items():
++            data = (source / name).read_bytes()
++            if hashlib.sha256(data).hexdigest() != expected:
++                raise ValueError(f'{name} differs from GopFramebuffer 9c23b508. Check the sheng feed pin.')
++            (work / name).write_bytes(data)
++        subprocess.run(['patch', '-f', '-s', '-F', '0', '-p1', '-i', board / 'GopFramebuffer.patch'],
++                       cwd=work, check=True, timeout=30)
++        for name, expected in OUTPUTS.items():
++            if hashlib.sha256((work / name).read_bytes()).hexdigest() != expected:
++                raise ValueError(f'Unexpected sheng display patch result for {name}')
++        for name in INCLUDES:
++            (work / name).write_bytes((board / name).read_bytes())
++        for name in (*OUTPUTS, *INCLUDES):
++            (work / name).replace(target / name)

@@ -41,7 +41,7 @@ DEVICE_REFRESH_FILES = (
 DEVICE_POWER_WAKE_FILES = (Path("package/ButtonProbe.cpp"),)
 TARGET_PAYLOAD_SECTION = "os_overrides.macos-27.3-26C5035r.payload"
 DISPLAY_BOOT_ARGS = (
-    ("dpu-layers", "1"),      # single-layer direct scanout: avoids multi-layer cursor-update lag
+    ("dpu-layers", "4"),      # four-layer DPU scanout with UniXNU-sheng #355 / NativeMetal #153
 )
 
 
@@ -88,14 +88,13 @@ def _section_name(header: str) -> str:
 
 
 def patch_board_text(text: str) -> str:
-    """Disable DPU multi-layer scanout on macOS with dpu-layers=1.
+    """Use the four-layer DPU path on macOS with dpu-layers=4.
 
-    With multi-layer active, QuartzCore moves the cursor on layer 1 and the
-    desktop on layer 0; fast pointer movement then leaves the desktop updates
-    far behind (window drag around 1 fps) while the cursor stays smooth.
-    The single-layer path composites both into one full-frame swap and was
-    previously smooth. Boards without the macOS kernel_args list (minimal
-    unit-test fixtures) are left unchanged.
+    UniXNU-sheng #355 and NativeMetal #153 fix cursor composition and window
+    drag latency on the multi-layer path; select four layers explicitly and
+    replace any forced single-layer boot argument.
+    Boards without the macOS kernel_args list (minimal unit-test fixtures)
+    are left unchanged.
     """
     lines = text.splitlines(keepends=True)
     out: list[str] = []
