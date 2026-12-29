@@ -1235,6 +1235,7 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "diff --git a/package/GpuPowerProbe.cpp b/package/GpuPowerProbe.cpp",
             "SPDisplaysReporter skips its display scan without it",
             'gpuNode->setProperty("device_type", "sgx");',
+            'accelerator->setProperty("vendor-id", &vendorId, sizeof(vendorId));',
         ):
             self.assertIn(marker, device_text)
         identity_refresh_patch = ROOT / "patches/fix-lcd/gopframebuffer-lcd-identity-refresh.patch"
