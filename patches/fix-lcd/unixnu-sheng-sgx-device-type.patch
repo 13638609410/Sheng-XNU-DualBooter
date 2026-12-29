@@ -2,7 +2,7 @@ diff --git a/package/GpuPowerProbe.cpp b/package/GpuPowerProbe.cpp
 index c7aa7d3..4a0257c 100644
 --- a/package/GpuPowerProbe.cpp
 +++ b/package/GpuPowerProbe.cpp
-@@ -2065,13 +2065,17 @@ void publishMetal() {
+@@ -2065,13 +2065,15 @@ void publishMetal() {
      IOService *attachParent = native_adreno_published_service ? native_adreno_published_service() : nullptr;
      if (!attachParent) attachParent = IOService::getPlatform();
  #if defined(XNU_TARGET_OS_OSX) && XNU_TARGET_OS_OSX
@@ -13,8 +13,6 @@ index c7aa7d3..4a0257c 100644
 +    // from the platform CPU description instead of the model property below.
      accelerator->setProperty("model", "Adreno 740");
      accelerator->setProperty("gpu-core-count", 6, 32);   // shader processors
-+    uint32_t vendorId = 0x17cb;   // Qualcomm PCI vendor ID; test override of SPDisplaysReporter's sgx Apple default
-+    accelerator->setProperty("vendor-id", &vendorId, sizeof(vendorId));
      IOService *gpuNode = new IOService;
      if (gpuNode && gpuNode->init()) {
          gpuNode->setName("sgx");
