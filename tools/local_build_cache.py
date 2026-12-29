@@ -20,6 +20,7 @@ CACHE_HELPERS = r'''# [local-build-cache] helpers v2
 import hashlib as _lbc_hashlib
 import os as _lbc_os
 import shlex as _lbc_shlex
+import sys as _lbc_sys
 from pathlib import Path as _lbc_Path
 
 
@@ -472,7 +473,7 @@ for _lbc_p in (_lbc_Path(__file__), ROOT / "scripts/pbxproj.py", ROOT / "scripts
     if _lbc_p.is_file():
         _lbc_file_digest(_lbc_h, _lbc_p)
 _lbc_env_digest(_lbc_h)
-_lbc_h.update(b"\\0".join(x.encode() for x in sys.argv[1:]))
+_lbc_h.update(b"\\0".join(x.encode() for x in _lbc_sys.argv[1:]))
 _lbc_key = _lbc_h.hexdigest()
 _lbc_variant = "-namespaced" if args.namespace else ""
 _lbc_stamp = OUT / (".local-cache" + _lbc_variant + ".sha256")
@@ -520,7 +521,7 @@ for _lbc_p in (_lbc_Path(__file__), ROOT / "scripts/kernel_target.py", ROOT / "s
     if _lbc_p.is_file():
         _lbc_file_digest(_lbc_h, _lbc_p)
 _lbc_env_digest(_lbc_h)
-_lbc_h.update(b"\\0".join(x.encode() for x in sys.argv[1:]))
+_lbc_h.update(b"\\0".join(x.encode() for x in _lbc_sys.argv[1:]))
 _lbc_key = _lbc_h.hexdigest()
 _lbc_stamp = OUT / ".local-cache.sha256"
 _lbc_outputs = [OUT / "libpthread_kernel.a", OUT / "report.json", OUT / "kern_init.o",
@@ -561,7 +562,7 @@ def _local_ath12k_key():
     h.update(b"\\0")
     h.update(str(out).encode())
     h.update(b"\\0")
-    h.update("\\0".join(sys.argv[1:]).encode())
+    h.update("\\0".join(_lbc_sys.argv[1:]).encode())
     return h.hexdigest()
 
 
@@ -643,7 +644,7 @@ for _lbc_p in (_lbc_Path(__file__), ROOT / "kits/sheng/ShengGmuVotes.c",
     if _lbc_p.is_file():
         _lbc_file_digest(_lbc_h, _lbc_p)
 _lbc_env_digest(_lbc_h)
-_lbc_h.update(b"\\0".join(x.encode() for x in sys.argv[1:]))
+_lbc_h.update(b"\\0".join(x.encode() for x in _lbc_sys.argv[1:]))
 _lbc_key = _lbc_h.hexdigest()
 _lbc_stamp = out / ".local-cache.sha256"
 _lbc_objects = [out / (source.stem + (".kit.o" if source.suffix == ".c" else ".o")) for source in sources]
@@ -975,7 +976,7 @@ _lbc_h.update(b"{name}-v1\\n")
 {key_roots}
 {key_files}
 _lbc_env_digest(_lbc_h)
-_lbc_h.update(b"\\0".join(x.encode() for x in sys.argv[1:]))
+_lbc_h.update(b"\\0".join(x.encode() for x in _lbc_sys.argv[1:]))
 _lbc_key = _lbc_h.hexdigest()
 _lbc_stamp = out / ".local-cache.sha256"
 _lbc_objects = [out / (source.stem + ".o") for source in sources]
