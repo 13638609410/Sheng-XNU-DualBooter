@@ -1317,6 +1317,8 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
             "sheng_display_standby_panel_frc_pre",
             "sheng_display_standby_panel_frc_post",
             "sendDualDsiVideoDcsLongBatch",
+            "kDsiXmlDmaScheduleCtrl",
+            "kShengDmaScheduleLine",
             "kDsiTrigBlockDmaWithinFrame",
             "sheng_dsi_pack_packet",
             "diff --git a/package/TouchProbe.cpp b/package/TouchProbe.cpp",
