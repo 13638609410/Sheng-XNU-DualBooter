@@ -141,14 +141,29 @@ OUT_DIR="$(cd "$OUT_DIR" && pwd)"
 fetch_repo() {
   local url="$1" ref="$2" dest="$3" submodules="$4"
   [ -n "$dest" ] && [ "$dest" != "/" ] || { echo "unsafe destination: $dest" >&2; exit 2; }
-  rm -rf -- "$dest"
-  mkdir -p "$dest"
-  git -C "$dest" init -q
-  git -C "$dest" remote add origin "$url"
-  git -C "$dest" fetch --depth 1 origin "$ref"
-  git -C "$dest" checkout -q --detach FETCH_HEAD
-  if [ "$submodules" = 1 ]; then
-    git -C "$dest" submodule update --init --recursive --depth 1
+  if [ -e "$dest/.git" ]; then
+    git -C "$dest" reset --hard -q HEAD
+    git -C "$dest" clean -fdq -e out -e .cache -e build -e Build -e refer -e target
+    git -C "$dest" remote set-url origin "$url" 2>/dev/null || git -C "$dest" remote add origin "$url"
+    git -C "$dest" fetch --depth 1 origin "$ref"
+    git -C "$dest" checkout -q --force --detach FETCH_HEAD
+    git -C "$dest" reset --hard -q HEAD
+    git -C "$dest" clean -fdq -e out -e .cache -e build -e Build -e refer -e target
+    if [ "$submodules" = 1 ]; then
+      git -C "$dest" submodule sync --recursive
+      git -C "$dest" submodule foreach --recursive \
+        'git reset --hard -q HEAD && git clean -fdq'
+      git -C "$dest" submodule update --init --recursive --depth 1 --jobs 4
+    fi
+  else
+    mkdir -p "$dest"
+    git -C "$dest" init -q
+    git -C "$dest" remote add origin "$url"
+    git -C "$dest" fetch --depth 1 origin "$ref"
+    git -C "$dest" checkout -q --detach FETCH_HEAD
+    if [ "$submodules" = 1 ]; then
+      git -C "$dest" submodule update --init --recursive --depth 1 --jobs 4
+    fi
   fi
   echo "fetched $url @ $ref -> $(git -C "$dest" rev-parse --short HEAD)" >&2
 }

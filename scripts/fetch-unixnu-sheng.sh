@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Fetch the latest UniXNU-sheng repository (including submodules) into a fresh directory.
+# Clone or update the latest UniXNU-sheng repository (including submodules)
+# in place, preserving existing build cache directories.
 set -euo pipefail
 
 if [ "$#" -lt 1 ] || [ "$#" -gt 2 ]; then
@@ -31,24 +32,25 @@ case "$SCRIPT_ROOT/" in
     exit 2
     ;;
 esac
-CACHE_SAVE=""
-if [ -d "$DEST/.cache" ]; then
-  CACHE_SAVE="${DEST_ABS}.cache-save.$$"
-  rm -rf -- "$CACHE_SAVE"
-  mv "$DEST/.cache" "$CACHE_SAVE"
-fi
-rm -rf -- "$DEST"
-mkdir -p "$DEST"
-
-git -C "$DEST" init -q
-git -C "$DEST" remote add origin "$URL"
-git -C "$DEST" fetch --depth 1 origin "$REF"
-git -C "$DEST" checkout -q --detach FETCH_HEAD
-git -C "$DEST" submodule update --init --recursive --depth 1
-
-if [ -n "$CACHE_SAVE" ]; then
-  rm -rf -- "$DEST/.cache"
-  mv "$CACHE_SAVE" "$DEST/.cache"
+if [ -e "$DEST/.git" ]; then
+  git -C "$DEST" reset --hard -q HEAD
+  git -C "$DEST" clean -fdq -e out -e .cache -e build -e Build -e refer -e target
+  git -C "$DEST" remote set-url origin "$URL" 2>/dev/null || git -C "$DEST" remote add origin "$URL"
+  git -C "$DEST" fetch --depth 1 origin "$REF"
+  git -C "$DEST" checkout -q --force --detach FETCH_HEAD
+  git -C "$DEST" reset --hard -q HEAD
+  git -C "$DEST" clean -fdq -e out -e .cache -e build -e Build -e refer -e target
+  git -C "$DEST" submodule sync --recursive
+  git -C "$DEST" submodule foreach --recursive \
+    'git reset --hard -q HEAD && git clean -fdq'
+  git -C "$DEST" submodule update --init --recursive --depth 1 --jobs 4
+else
+  mkdir -p "$DEST"
+  git -C "$DEST" init -q
+  git -C "$DEST" remote add origin "$URL"
+  git -C "$DEST" fetch --depth 1 origin "$REF"
+  git -C "$DEST" checkout -q --detach FETCH_HEAD
+  git -C "$DEST" submodule update --init --recursive --depth 1 --jobs 4
 fi
 
 echo "UniXNU-sheng $URL @ $REF -> $(git -C "$DEST" rev-parse HEAD)" >&2
