@@ -32,7 +32,6 @@ import apply_fix_audio_hal_split_patches as audio_hal_patches  # noqa: E402
 import apply_fix_orientation_sns_patches as orientation_patches  # noqa: E402
 import apply_fix_display_rotation_patches as display_rotation_patches  # noqa: E402
 import apply_fix_lcd_patches as lcd_patches  # noqa: E402
-import apply_fix_dpu_multilayer_patches as dpu_multilayer_patches  # noqa: E402
 import apply_fix_touchid_patches as touchid_patches  # noqa: E402
 import apply_fix_keybag_patches as keybag_patches  # noqa: E402
 import patch_unixnu_sheng as patch  # noqa: E402
@@ -109,9 +108,6 @@ class PatchUnixnuShengTests(unittest.TestCase):
         lcd_patcher = mock.patch.object(lcd_patches, "main", return_value=0)
         self._lcd_patch_main = lcd_patcher.start()
         self.addCleanup(lcd_patcher.stop)
-        dpu_multilayer_patcher = mock.patch.object(dpu_multilayer_patches, "main", return_value=0)
-        self._dpu_multilayer_main = dpu_multilayer_patcher.start()
-        self.addCleanup(dpu_multilayer_patcher.stop)
         lcd_device_patcher = mock.patch.object(lcd_patches, "apply_device_patch", return_value="applied")
         self._lcd_device_patch = lcd_device_patcher.start()
         self.addCleanup(lcd_device_patcher.stop)
@@ -124,6 +120,9 @@ class PatchUnixnuShengTests(unittest.TestCase):
         lcd_power_wake_patcher = mock.patch.object(lcd_patches, "apply_device_power_wake_patch", return_value="applied")
         self._lcd_power_wake_patch = lcd_power_wake_patcher.start()
         self.addCleanup(lcd_power_wake_patcher.stop)
+        lcd_frontend_patcher = mock.patch.object(lcd_patches, "apply_device_frontend_patch", return_value="applied")
+        self._lcd_frontend_patch = lcd_frontend_patcher.start()
+        self.addCleanup(lcd_frontend_patcher.stop)
         watchdog_patcher = mock.patch.object(watchdog_patches, "main", return_value=0)
         self._watchdog_patch_main = watchdog_patcher.start()
         self.addCleanup(watchdog_patcher.stop)
@@ -219,7 +218,6 @@ class PatchUnixnuShengTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             device = make_device(Path(tmp))
             patch.apply_patch(device, 128)
-            self._dpu_multilayer_main.assert_called_once_with([str(device.resolve())])
             self._battery_patch_main.assert_called_once_with([str(device.resolve())])
             self._camera_led_patch_main.assert_called_once_with([str(device.resolve())])
             self._audio_hal_patch_main.assert_called_once_with([str(device.resolve())])
@@ -230,6 +228,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
             self._lcd_device_patch.assert_called_once_with(device.resolve())
             self._lcd_refresh_patch.assert_called_once_with(device.resolve())
             self._lcd_power_wake_patch.assert_called_once_with(device.resolve())
+            self._lcd_frontend_patch.assert_called_once_with(device.resolve())
             self._watchdog_patch_main.assert_called_once_with([str(device.resolve())])
             self._next_boot_patch_main.assert_called_once_with([str(device.resolve())])
             # Upstream-merged patches are temporarily disabled.
@@ -262,6 +261,7 @@ class PatchUnixnuShengTests(unittest.TestCase):
             self._lcd_device_patch.assert_called_once_with(device.resolve())
             self._lcd_refresh_patch.assert_called_once_with(device.resolve())
             self._lcd_power_wake_patch.assert_called_once_with(device.resolve())
+            self._lcd_frontend_patch.assert_called_once_with(device.resolve())
             self._storage_patch_main.assert_not_called()
             self._powerlog_patch_main.assert_not_called()
             self._display_rotation_patch_main.assert_not_called()
@@ -1371,6 +1371,12 @@ diff --git a/NativeLegacyDisplay.cpp b/NativeLegacyDisplay.cpp
         self.assertIn(Path("NativeLegacyDisplay.cpp"), lcd_patches.DRIVER_FILES)
         self.assertIn(Path("scripts/build-boot-runtime.py"), lcd_patches.RUNTIME_FILES)
         self.assertIn(Path("package/GpuPowerProbe.cpp"), lcd_patches.DEVICE_FILES)
+        self.assertIn(Path("scripts/sheng_dpu9_frontend.py"), lcd_patches.DEVICE_FRONTEND_FILES)
+        frontend_patch = (ROOT / "patches/fix-lcd/unixnu-sheng-frontend-hashes.patch").read_text()
+        self.assertIn("f8b8cee9f738db35f33ae17590bdf4eb47b4181a005b907def3a2887821ef6fc", frontend_patch)
+        self.assertIn("97694cc2bd43926cc26c16734ec6c3a7bdaa8613bd8f085c3835a13bfcfcfa08", frontend_patch)
+        self.assertIn("lcd_patches.apply_device_frontend_patch(device_dir)",
+                      (ROOT / "tools/patch_unixnu_sheng.py").read_text())
         self.assertIn(Path("package/AppleARMBacklight.cpp"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/BootDiagExport.c"), lcd_patches.DEVICE_BACKLIGHT_FILES)
         self.assertIn(Path("package/ShengDpu9Backend.cpp"), lcd_patches.DEVICE_REFRESH_FILES)
@@ -1504,58 +1510,6 @@ diff --git a/hal/ShengAudioPlugIn.c b/hal/ShengAudioPlugIn.c
             self.assertEqual((repo / "hal/ShengAudioPlugIn.c").read_text(), "line1\nline2-patched\n")
             with self.assertRaises(audio_hal_patches.PatchError):
                 audio_hal_patches.apply_patch(repo, mini, (Path("hal/Missing.c"),))
-
-    def test_dpu_multilayer_patches_wired_and_apply_idempotently(self) -> None:
-        device_patch = ROOT / "patches/fix-dpu-multilayer/unixnu-sheng-pr355.patch"
-        metal_patch = ROOT / "patches/fix-dpu-multilayer/nativemetal-pr153.patch"
-        self.assertTrue(device_patch.is_file())
-        self.assertTrue(metal_patch.is_file())
-        device_text = device_patch.read_text()
-        metal_text = metal_patch.read_text()
-        self.assertIn("package/display/GopFramebuffer.patch", device_text)
-        self.assertIn("f8b8cee9f738db35f33ae17590bdf4eb47b4181a005b907def3a2887821ef6fc", device_text)
-        self.assertIn("objc/NativeAdrenoMetalV2/NativeAdrenoMetalV2.mm", metal_text)
-        self.assertIn(Path("package/ShengDpu9Backend.cpp"), dpu_multilayer_patches.DEVICE_FILES)
-        self.assertIn(Path("cpp/pm4-a740/src/emitter.cpp"), dpu_multilayer_patches.NATIVEMETAL_FILES)
-        self.assertIn(
-            "dpu_multilayer_patches.main([str(device_dir)])",
-            active_code((ROOT / "tools/patch_unixnu_sheng.py").read_text()),
-        )
-
-        with tempfile.TemporaryDirectory() as tmp:
-            repo = Path(tmp) / "repo"
-            repo.mkdir()
-            (repo / "file.txt").write_text("line1\nline2\n")
-            subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-            subprocess.run(["git", "-C", str(repo), "add", "-A"], check=True)
-            subprocess.run(
-                ["git", "-C", str(repo), "-c", "user.name=test", "-c", "user.email=test@example.com",
-                 "commit", "-qm", "init"],
-                check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
-            )
-            mini = Path(tmp) / "mini.patch"
-            mini.write_text(
-                """\
-diff --git a/file.txt b/file.txt
---- a/file.txt
-+++ b/file.txt
-@@ -1,2 +1,2 @@
- line1
--line2
-+line2-patched
-"""
-            )
-            self.assertEqual(
-                dpu_multilayer_patches.apply_patch(repo, mini, (Path("file.txt"),)),
-                "applied",
-            )
-            self.assertEqual(
-                dpu_multilayer_patches.apply_patch(repo, mini, (Path("file.txt"),)),
-                "already applied",
-            )
-            self.assertEqual((repo / "file.txt").read_text(), "line1\nline2-patched\n")
-            with self.assertRaises(dpu_multilayer_patches.PatchError):
-                dpu_multilayer_patches.apply_patch(repo, mini, (Path("Missing.txt"),))
 
     def test_watchdog_policy_merge_patch_wired_and_applies_idempotently(self) -> None:
         patch_file = ROOT / "patches/fix-watchdog-policy/unixnu-sheng-watchdog-policy-merge.patch"

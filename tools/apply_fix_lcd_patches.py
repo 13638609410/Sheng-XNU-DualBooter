@@ -28,6 +28,7 @@ DEVICE_PATCH = PATCH_DIR / "unixnu-sheng-sgx-device-type.patch"
 DEVICE_BACKLIGHT_PATCH = PATCH_DIR / "unixnu-sheng-backlight-900nits-diag.patch"
 DEVICE_REFRESH_PATCH = PATCH_DIR / "unixnu-sheng-dpu9-refresh.patch"
 DEVICE_POWER_WAKE_PATCH = PATCH_DIR / "unixnu-sheng-power-wake-display.patch"
+DEVICE_FRONTEND_PATCH = PATCH_DIR / "unixnu-sheng-frontend-hashes.patch"
 DRIVER_FILES = (Path("NativeLegacyDisplay.cpp"),)
 RUNTIME_FILES = (Path("scripts/build-boot-runtime.py"),)
 DEVICE_FILES = (Path("package/GpuPowerProbe.cpp"),)
@@ -39,6 +40,7 @@ DEVICE_REFRESH_FILES = (
     Path("package/BootDiagExport.c"),
 )
 DEVICE_POWER_WAKE_FILES = (Path("package/ButtonProbe.cpp"),)
+DEVICE_FRONTEND_FILES = (Path("scripts/sheng_dpu9_frontend.py"),)
 TARGET_PAYLOAD_SECTION = "os_overrides.macos-27.3-26C5035r.payload"
 DISPLAY_BOOT_ARGS = (
     ("dpu-layers", "4"),      # four-layer DPU scanout with UniXNU-sheng #355 / NativeMetal #153
@@ -180,6 +182,10 @@ def apply_device_refresh_patch(sheng: Path) -> str:
 
 def apply_device_power_wake_patch(sheng: Path) -> str:
     return apply_patch(sheng.resolve(), DEVICE_POWER_WAKE_PATCH, DEVICE_POWER_WAKE_FILES)
+
+
+def apply_device_frontend_patch(sheng: Path) -> str:
+    return apply_patch(sheng.resolve(), DEVICE_FRONTEND_PATCH, DEVICE_FRONTEND_FILES)
 
 
 def main(argv: list[str] | None = None) -> int:

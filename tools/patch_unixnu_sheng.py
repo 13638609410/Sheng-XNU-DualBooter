@@ -35,7 +35,6 @@ import apply_fix_audio_hal_split_patches as audio_hal_patches
 import apply_fix_orientation_sns_patches as orientation_sns_patches
 import apply_fix_display_rotation_patches as display_rotation_patches
 import apply_fix_lcd_patches as lcd_patches
-import apply_fix_dpu_multilayer_patches as dpu_multilayer_patches
 import apply_fix_touchid_patches as touchid_patches
 import apply_fix_keybag_patches as keybag_patches
 
@@ -213,10 +212,6 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     # Temporarily disabled: lock-state patches merged upstream in
     # AppleKeyStoreState 2405e49b (#13) and UniXNU-sheng 68001ad3 / e3424114.
 
-    # Apply the open multi-layer DPU motion fixes (UniXNU-sheng #355, NativeMetal #153).
-    if dpu_multilayer_patches.main([str(device_dir)]) != 0:
-        raise PatchError("failed to apply fix-dpu-multilayer patches")
-
     # Apply the battery-fix patch to the UniXNU-sheng package before any writes.
     if battery_patches.main([str(device_dir)]) != 0:
         raise PatchError("failed to apply fix-battery-stats patches")
@@ -246,6 +241,7 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
         lcd_patches.apply_device_backlight_patch(device_dir)
         lcd_patches.apply_device_refresh_patch(device_dir)
         lcd_patches.apply_device_power_wake_patch(device_dir)
+        lcd_patches.apply_device_frontend_patch(device_dir)
     except (lcd_patches.PatchError, OSError) as exc:
         raise PatchError(f"failed to apply fix-lcd device patch: {exc}")
 
