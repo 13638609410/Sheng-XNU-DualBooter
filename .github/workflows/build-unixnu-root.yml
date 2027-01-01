@@ -1,0 +1,95 @@
+name: build-unixnu-root
+# Builds unixnu-root.img (full-partition Android sparse image) for the
+# DualBooter 'unixnu' GPT partition. Adapted from Sheng-XNU-DualBooter
+# README section 3, run on a GitHub macOS runner so no local Mac is needed.
+
+on:
+  workflow_dispatch:
+    inputs:
+      partition_gib:
+        description: "unixnu partition size in GiB (must match package-dualboot macos_partition_gib)"
+        required: true
+        default: "485"
+      data_gib:
+        description: "Data seed size GiB (leave empty = partition - 20)"
+        required: false
+        default: ""
+      os:
+        description: "UniXNU OS profile"
+        required: true
+        default: "macos-27"
+      ipsw:
+        description: "Optional IPSW path or URL override (leave empty for board default)"
+        required: false
+        default: ""
+
+permissions:
+  contents: read
+
+jobs:
+  build-root:
+    runs-on: macos-26
+    timeout-minutes: 360
+    steps:
+      - name: Check out dualboot tools
+        uses: actions/checkout@v4
+
+      - name: Check out UniXNU
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU
+          ref: main
+          path: UniXNU
+          submodules: recursive
+
+      - name: Check out UniXNU-sheng
+        uses: actions/checkout@v4
+        with:
+          repository: UniXNU/UniXNU-sheng
+          ref: main
+          path: device
+          submodules: recursive
+
+      - name: Install tools
+        run: brew install blacktop/tap/ipsw zstd
+
+      - name: Patch device for unixnu partition
+        env:
+          PARTITION_GIB: ${{ inputs.partition_gib }}
+          DATA_GIB: ${{ inputs.data_gib }}
+        run: |
+          args=(device --partition-gib "$PARTITION_GIB")
+          if [ -n "$DATA_GIB" ]; then args+=(--data-gib "$DATA_GIB"); fi
+          python3 tools/patch_unixnu_sheng.py "${args[@]}"
+
+      - name: Build unixnu-root.img
+        env:
+          OS_PROFILE: ${{ inputs.os }}
+          PARTITION_GIB: ${{ inputs.partition_gib }}
+          IPSW: ${{ inputs.ipsw }}
+        run: |
+          args=(--unixnu UniXNU --device device --os "$OS_PROFILE" --partition-gib "$PARTITION_GIB" --output unixnu-root.img)
+          if [ -n "$IPSW" ]; then args+=(--ipsw "$IPSW"); fi
+          python3 tools/make_unixnu_root.py "${args[@]}"
+
+      - name: Show result
+        run: ls -lh unixnu-root.img && du -h --apparent-size unixnu-root.img || true
+
+      - name: Upload root image
+        uses: actions/upload-artifact@v4
+        with:
+          name: unixnu-root-${{ inputs.partition_gib }}gib
+          path: unixnu-root.img
+          retention-days: 1
+          compression-level: 0
+
+      - name: Upload diagnostics on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: root-build-logs
+          path: |
+            UniXNU/out/**/logs/*.log
+            UniXNU/out/**/userdata/*.json
+          if-no-files-found: ignore
+          retention-days: 3
