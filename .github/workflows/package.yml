@@ -60,6 +60,10 @@ on:
         description: "Required SHA-256 when data_seed_url is supplied"
         type: string
         default: ""
+      macos_extra_kernel_args:
+        description: "Optional extra macOS kernel args appended to macOS payload kernel_args (e.g. 'passcode-reset=1' for a one-shot 1.0.x keybag-reset boot image); total cmdline must stay <= 1000 chars"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -165,6 +169,7 @@ jobs:
           MACOS_PARTITION_GIB: ${{ inputs.macos_partition_gib }}
           INPUT_DATA_GIB: ${{ inputs.data_size_gib }}
           SHENG_USERDATA_LAST_LBA: ${{ inputs.device_userdata_last_lba }}
+          SHENG_MACOS_EXTRA_KERNEL_ARGS: ${{ inputs.macos_extra_kernel_args }}
         run: |
           if ! [[ "$MACOS_PARTITION_GIB" =~ ^[0-9]+$ ]] || [ "$MACOS_PARTITION_GIB" -lt 64 ]; then
             echo "::error::macos_partition_gib must be an integer >= 64 GiB, got '$MACOS_PARTITION_GIB'" >&2
