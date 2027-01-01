@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 import re
 import sys
@@ -142,6 +143,13 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
     if not isinstance(userdata, dict):
         raise PatchError("board.toml has no [userdata] section")
 
+    override = os.environ.get('SHENG_USERDATA_LAST_LBA')
+    if override:
+        # 1TB (16GB RAM) sheng has a much larger userdata than the 256GB
+        # geometry in the stock board.toml; let the workflow pass the
+        # real device last_lba so the split matches the on-device GPT.
+        userdata = dict(userdata)
+        userdata['last_lba'] = int(override)
     geometry = compute_geometry(userdata, partition_gib)
     if data_gib is None:
         data_gib = partition_gib - ROOT_RESERVE_GIB
