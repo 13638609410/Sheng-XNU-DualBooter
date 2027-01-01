@@ -18,6 +18,10 @@ on:
         description: "UniXNU OS profile"
         required: true
         default: "macos-27"
+      device_userdata_last_lba:
+        description: "Real userdata last_lba of the device (1TB/16GB sheng = 257745914; stock 256GB board.toml = 64007162)"
+        required: false
+        default: "257745914"
       ipsw:
         description: "Optional IPSW path or URL override (leave empty for board default)"
         required: false
@@ -57,6 +61,7 @@ jobs:
         env:
           PARTITION_GIB: ${{ inputs.partition_gib }}
           DATA_GIB: ${{ inputs.data_gib }}
+          SHENG_USERDATA_LAST_LBA: ${{ inputs.device_userdata_last_lba }}
         run: |
           args=(device --partition-gib "$PARTITION_GIB")
           if [ -n "$DATA_GIB" ]; then args+=(--data-gib "$DATA_GIB"); fi
