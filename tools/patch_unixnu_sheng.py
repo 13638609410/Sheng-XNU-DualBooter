@@ -125,6 +125,46 @@ def patch_root_layout_text(text: str) -> str:
     )
 
 
+def patch_macos_extra_args_text(text: str, extra: str) -> str:
+    """Append extra kernel arguments to the macOS payload kernel_args list.
+
+    Opt-in only (SHENG_MACOS_EXTRA_KERNEL_ARGS), used for one-shot diagnostic
+    boot images such as "passcode-reset=1" (AppleKeyStoreState keybag reset).
+    The combined cmdline must stay within the kernel's 1000-byte limit.
+    """
+    wanted = '"os_overrides"."macos-27.3-26C5035r"."payload"'
+    extra_args = [a for a in extra.split() if a]
+    if not extra_args:
+        return text
+    lines = text.splitlines(keepends=True)
+    section = None
+    for i, raw in enumerate(lines):
+        body = raw.rstrip("\r\n")
+        stripped = body.strip()
+        if stripped.startswith("[") and stripped.endswith("]") and not stripped.startswith("[["):
+            header = stripped[1:-1].strip()
+            if len(header) >= 2 and header[0] == '"' and header[-1] == '"' and header.count('"') == 2:
+                header = header[1:-1]
+            section = header
+            continue
+        if section != wanted:
+            continue
+        match = re.match(r'^(\s*)"?kernel_args"?\s*=\s*(\[.*\])\s*$', body)
+        if not match:
+            continue
+        current = json.loads(match.group(2))
+        merged = list(current) + [a for a in extra_args if a not in current]
+        cmdline = " ".join(merged)
+        if len(cmdline) > 1000:
+            raise PatchError(
+                f"macOS kernel_args would be {len(cmdline)} chars with {extra!r}; limit is 1000"
+            )
+        newline = raw[len(body):]
+        lines[i] = f'{match.group(1)}"kernel_args" = {json.dumps(merged)}{newline}'
+        return "".join(lines)
+    raise PatchError("macOS payload kernel_args not found for extra kernel args")
+
+
 def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = None,
                 *, output: dict | None = None) -> dict:
     device_dir = device_dir.resolve()
@@ -172,6 +212,9 @@ def apply_patch(device_dir: Path, partition_gib: int, data_gib: int | None = Non
         geometry["unixnu_last_lba"],
         data_gib,
     )
+    extra_args = os.environ.get("SHENG_MACOS_EXTRA_KERNEL_ARGS", "").strip()
+    if extra_args:
+        board_text = patch_macos_extra_args_text(board_text, extra_args)
     root_text = patch_root_layout_text(root_layout_path.read_text())
 
     # Validate the patched TOML before writing either file.
