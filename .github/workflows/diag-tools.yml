@@ -1,0 +1,19 @@
+name: diag-tools
+on:
+  workflow_dispatch:
+jobs:
+  diag:
+    runs-on: macos-15-intel
+    timeout-minutes: 20
+    env:
+      HOMEBREW_NO_AUTO_UPDATE: 1
+    steps:
+      - name: probe each brew package
+        run: |
+          for p in dtc llvm lld cmake mtools ninja bison pkgconf rustup blacktop/tap/ipsw unifdef zstd openssl@3 glslang; do
+            echo "=== START $p $(date +%T) ==="
+            time timeout 180 brew install "$p" || echo "=== FAIL/TIMEOUT $p $(date +%T) ==="
+          done
+          echo "=== START rustup toolchain $(date +%T) ==="
+          time timeout 180 rustup toolchain install stable --profile minimal --component rust-src || echo "=== RUSTUP FAIL ==="
+          echo "=== DONE $(date +%T) ==="
