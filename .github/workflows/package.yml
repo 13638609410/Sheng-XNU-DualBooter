@@ -35,6 +35,10 @@ on:
         description: "Create a NEW installation seed if no saved seed exists (macos / iPadOS 27)"
         type: boolean
         default: true
+      device_userdata_last_lba:
+        description: "Real userdata last_lba of the device (1TB/16GB sheng = 257745914; stock 256GB board.toml = 64007162)"
+        type: string
+        default: "257745914"
       data_size_gib:
         description: "Optional Data seed size in GiB (empty: derived as macOS partition size minus 20 GiB)"
         type: string
@@ -160,6 +164,7 @@ jobs:
         env:
           MACOS_PARTITION_GIB: ${{ inputs.macos_partition_gib }}
           INPUT_DATA_GIB: ${{ inputs.data_size_gib }}
+          SHENG_USERDATA_LAST_LBA: ${{ inputs.device_userdata_last_lba }}
         run: |
           if ! [[ "$MACOS_PARTITION_GIB" =~ ^[0-9]+$ ]] || [ "$MACOS_PARTITION_GIB" -lt 64 ]; then
             echo "::error::macos_partition_gib must be an integer >= 64 GiB, got '$MACOS_PARTITION_GIB'" >&2
